@@ -65,7 +65,9 @@ def port_open(port: int = PORT, host: str = "127.0.0.1", timeout: float = 0.4) -
         return s.connect_ex((host, port)) == 0
 
 
-def http_ok(url: str, timeout: float = 1.5) -> bool:
+def http_ok(url: str, timeout: float = 6.0) -> bool:
+    """6 秒而不是 1.5 秒：/api/status 要扫微信进程、读注册表、扫组件目录，
+    实测经常超过 1.5 秒 —— 超时就被当成"服务掉了"，看门狗于是反复误启。"""
     try:
         with urlopen(url, timeout=timeout) as r:
             return r.status == 200
@@ -346,6 +348,36 @@ class JsApi:
             say(f"win_close 失败: {e}")
             return False
 
+    def win_focus_self(self):
+        """把本窗口提到最前（需要人操作商品卡时用）。
+        页面上弹提示框时如果窗口在后台，人是看不见的，所以要从后台叫上来。"""
+        try:
+            import webview as _w
+            win = _w.windows[0]
+            try:
+                win.restore()
+            except Exception:
+                pass
+            try:
+                win.on_top = True
+                win.on_top = False
+            except Exception:
+                pass
+            # 最后用 Win32 强制置前一次（on_top 开关在部分 WebView2 版本上不抢焦点）
+            try:
+                hwnd = int(win.native_handle) if getattr(win, "native_handle", None) else None
+                if hwnd:
+                    u = ctypes.windll.user32
+                    u.ShowWindow(hwnd, 9)          # SW_RESTORE
+                    u.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+            say("win_focus_self 已把窗口提到最前")
+            return True
+        except Exception as e:
+            say(f"win_focus_self 失败: {e}")
+            return False
+
 
 def boot(window):
     """窗口起来后注入状态条；页面内路由变化/重绘都会自动补回。"""
@@ -386,7 +418,9 @@ def watchdog_server() -> None:
     while True:
         time.sleep(10)
         try:
-            if port_open() and http_ok(URL + "api/status"):
+            # 判据只看端口：端口在听就是活着的。/api/status 要扫微信进程+读注册表+扫目录，
+            # 慢的时候会被误判成"掉了"，导致反复拉起、日志刷屏（实测 15:35–15:52 连报 8 次）。
+            if port_open():
                 continue
         except Exception:
             pass

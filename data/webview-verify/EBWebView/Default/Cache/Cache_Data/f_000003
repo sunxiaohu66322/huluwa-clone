@@ -1,0 +1,903 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>微上微 · 采集助手</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html,body { height:100%; }
+body {
+  font-family:"宋体","Microsoft YaHei",Tahoma,sans-serif;
+  font-size:12px; color:#000; background:#f0f0f0;
+  display:flex; flex-direction:column; height:100vh; overflow:hidden;
+  -webkit-app-region:no-drag; user-select:none;
+}
+.log, .log *, td, textarea{user-select:text !important; -webkit-user-select:text !important}
+/* 顶部标题条(可拖动) */
+.titlebar{height:28px;background:#28527a;color:#fff;display:flex;align-items:center;
+  padding:0 10px;-webkit-app-region:drag;font-size:12px;flex-shrink:0}
+.titlebar .t{flex:1}
+.titlebar .btns{-webkit-app-region:no-drag;display:flex;gap:2px}
+.titlebar .btns button{width:34px;height:22px;border:none;background:transparent;color:#fff;cursor:pointer;font-size:13px}
+.titlebar .btns button:hover{background:rgba(255,255,255,.2)}
+.titlebar .btns .close:hover{background:#e81123}
+
+/* 状态提示条 */
+.statusbar{display:flex;align-items:center;gap:14px;padding:4px 10px;font-size:12px;
+  background:#fffbe6;border-bottom:1px solid #e0d090;flex-shrink:0}
+.statusbar.ok{background:#eaf7ea;border-bottom-color:#b5dab5}
+.statusbar .dot{width:9px;height:9px;border-radius:50%;background:#c0392b;display:inline-block;margin-right:5px}
+.statusbar.ok .dot{background:#2e9b4f}
+.statusbar .hint{color:#8a6d1b}
+.statusbar.ok .hint{color:#2e7d32}
+.statusbar .sp{flex:1}
+.statusbar a{color:#28527a;cursor:pointer;text-decoration:underline}
+
+/* 选项卡 */
+.tabs{display:flex;background:#e4e4e4;border-bottom:1px solid #a0a0a0;flex-shrink:0}
+.tabs .tab{padding:6px 16px;font-size:12px;cursor:pointer;border:1px solid transparent;border-bottom:none;
+  background:#dcdcdc;margin:3px 1px 0 3px;border-radius:3px 3px 0 0;color:#333}
+.tabs .tab:hover{background:#eee}
+.tabs .tab.active{background:#f0f0f0;border-color:#a0a0a0;color:#000;font-weight:bold;position:relative;top:1px}
+
+/* 主体：左右分栏 */
+.body{flex:1;display:flex;overflow:hidden}
+.page{flex:1;display:none;overflow:hidden}
+.page.active{display:flex}
+/* 更新记录页 */
+#page-log{display:none;flex-direction:column;overflow:hidden}
+#page-log.active{display:flex}
+.log-wrap{flex:1;overflow-y:auto;padding:22px 30px;background:#fff}
+.log-head{font-size:16px;font-weight:700;color:#33383f;margin-bottom:4px}
+.log-sub{font-size:12px;color:#9aa0a8;margin-bottom:18px}
+.ver-block{margin-bottom:26px}
+.ver-line{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.ver-no{font-size:15px;font-weight:700;color:#33383f}
+.ver-tag{font-size:11px;color:#fff;background:#d64545;border-radius:10px;padding:1px 9px}
+.ver-tag.blue{background:#3b82c4}
+.ver-tag.gray{background:#9aa0a8}
+.ver-date{margin-left:auto;font-size:12px;color:#9aa0a8}
+.ver-block ul{list-style:none;padding:0;margin:0}
+.ver-block li{position:relative;padding-left:22px;margin-bottom:7px;font-size:13px;color:#4a5058;line-height:1.5}
+.ver-block li:before{content:"✓";position:absolute;left:2px;top:0;color:#39a85b;font-weight:700}
+.left{flex:1;display:flex;flex-direction:column;overflow:hidden;border-right:1px solid #c0c0c0}
+.right{width:250px;flex-shrink:0;background:#f0f0f0;display:flex;flex-direction:column;overflow-y:auto;padding:6px}
+
+/* 表格 */
+.tablewrap{flex:1;overflow:auto;background:#fff;border:1px solid #b0b0b0;margin:6px}
+table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap;table-layout:fixed}
+th{background:#e8e8e8;border:1px solid #9a9a9a;padding:3px 6px;text-align:center;position:sticky;top:0;font-weight:normal;color:#000}
+th[data-sort]{cursor:pointer}
+th[data-sort]:hover{background:#d8d8d8}
+th.sortAsc::after{content:' \25B2';font-size:9px;color:#666}
+th.sortDesc::after{content:' \25BC';font-size:9px;color:#666}
+.col-rz{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;user-select:none;z-index:3}
+.col-rz:hover{background:#4a90d9}
+td{border:1px solid #bcbcbc;padding:2px 6px;overflow:hidden;text-overflow:ellipsis;text-align:center;color:#000}
+tr:nth-child(even) td{background:#fafafa}
+tr:hover td{background:#e9f2fb}
+td.title{color:#000}
+td.price{color:#000;text-align:right}
+td.num{text-align:right}
+td.id{color:#000}
+td.kw{color:#000}
+
+/* 日志 */
+.log{height:96px;overflow:auto;background:#fff;border:1px solid #b0b0b0;margin:0 6px 6px;padding:4px 6px;
+  font-family:Consolas,monospace;font-size:11px;line-height:1.6;color:#333}
+.log .ok{color:#2e7d32}.log .err{color:#c0392b}.log .info{color:#555}
+
+/* 右侧设置 */
+.group{border:1px solid #b8b8b8;border-radius:3px;margin-bottom:8px;padding:8px;background:#f6f6f6}
+.group > .legend{font-weight:bold;color:#333;margin:-16px 0 6px 4px;background:#f0f0f0;display:inline-block;padding:0 5px}
+.kwarea{width:100%;height:150px;border:1px solid #a0a0a0;font-family:"Microsoft YaHei";font-size:13px;padding:4px;resize:vertical;line-height:1.7}
+.row{display:flex;align-items:center;gap:5px;margin:6px 0;flex-wrap:wrap}
+.row label{display:flex;align-items:center;gap:4px;cursor:pointer}
+.row .fl{min-width:58px}
+.row input[type=number],.row input[type=text]{border:1px solid #a0a0a0;padding:2px 4px;width:64px;font-size:12px}
+.row select{border:1px solid #a0a0a0;padding:2px;font-size:12px}
+.mini{width:48px !important}
+/* 去掉数字框右侧上下小箭头：腾出空间显示完整数字（去箭头后 48px 就能显示 5~6 位），也更干净不换行 */
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+/* 勾选框/单选也用金色，去掉默认蓝，整体暖金一套 */
+input[type=checkbox],input[type=radio]{accent-color:#2b6cb0}
+
+.btn{background:linear-gradient(#fdfdfd,#e2e2e2);border:1px solid #8a8a8a;border-radius:3px;
+  padding:6px 10px;font-size:12px;cursor:pointer;color:#000}
+.btn:hover{background:linear-gradient(#fff,#eaeaea)}
+.btn:active{background:#dcdcdc}
+.btn:disabled{color:#999;cursor:default;background:#eee}
+.btn.primary{background:linear-gradient(#4a90d9,#2b6cb0);color:#fff;border-color:#2b6cb0;font-weight:bold}
+.btn.primary:hover{background:linear-gradient(#5a9fe0,#3273b8)}
+.btn.danger{background:linear-gradient(#e57373,#c0392b);color:#fff;border-color:#a93226}
+.btn2{display:flex;gap:6px}
+.btn2 .btn{flex:1}
+
+/* 底部条 */
+.bottombar{display:flex;align-items:center;gap:16px;padding:5px 10px;background:#eaeaea;border-top:1px solid #c0c0c0;flex-shrink:0;font-size:12px}
+.bottombar label{display:flex;align-items:center;gap:4px}
+.bottombar input[type=number]{width:48px;border:1px solid #a0a0a0;padding:2px}
+
+/* 详情弹窗 */
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;align-items:center;justify-content:center;z-index:50}
+.mask.show{display:flex}
+.dlg{background:#fff;border:none;border-radius:10px;width:520px;max-height:80vh;overflow:auto;padding:0;box-shadow:0 8px 32px rgba(0,0,0,.25)}
+.dlg-head{padding:16px 20px 12px;border-bottom:1px solid #eee;display:flex;align-items:flex-start;gap:14px}
+.dlg-head img{width:100px;height:100px;object-fit:cover;border-radius:8px;border:1px solid #eee;flex-shrink:0}
+.dlg-head .info{flex:1;min-width:0}
+.dlg-head h3{font-size:15px;margin:0 0 8px;color:#222;line-height:1.4;font-weight:600}
+.dlg-head .price-row{display:flex;gap:12px;align-items:baseline;margin-bottom:4px}
+.dlg-head .price-now{color:#e53935;font-size:18px;font-weight:700}
+.dlg-head .price-orig{color:#999;font-size:13px;text-decoration:line-through}
+.dlg-head .tag{display:inline-block;background:#fff3e0;color:#e65100;font-size:11px;padding:1px 6px;border-radius:3px;margin-left:4px}
+.dlg-body{padding:8px 20px 6px}
+.dlg .kv{display:flex;flex-direction:column;font-size:13px}
+.dlg .field{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed #eee}
+.dlg .field:last-child{border-bottom:none}
+.dlg .field .k{color:#888;width:64px;flex-shrink:0;font-size:12px}
+.dlg .field .v{flex:1;min-width:0;color:#333;word-break:break-all;user-select:text;-webkit-user-select:text}
+/* 图片链接这类长文本压成一行，避免弹窗被撑高；复制拿的是完整值 */
+.dlg .field .v.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}
+.dlg .field .cp{cursor:pointer;color:#4a90d9;font-size:12px;flex-shrink:0;padding:2px 9px;border:1px solid #cfe3f2;border-radius:4px;background:#f4faff;user-select:none}
+.dlg .field .cp:hover{background:#e8f2ff}
+.dlg-head h3,.dlg-head .price-now,.dlg-head .price-orig{user-select:text;-webkit-user-select:text}
+.dlg-foot{display:flex;gap:8px;padding:12px 20px;border-top:1px solid #eee;position:sticky;bottom:0;background:#fff}
+.dlg-foot .btn{flex:1}
+.dlg .x{position:absolute;right:12px;top:10px;cursor:pointer;color:#bbb;font-size:20px;line-height:1;z-index:1}
+.dlg .x:hover{color:#666}
+/* 行选中 + 右键菜单 */
+tr.sel td{background:#cce5ff !important}
+#ctxmenu{position:fixed;z-index:200;background:#fff;border:1px solid #b0b0b0;box-shadow:0 4px 16px rgba(0,0,0,.22);border-radius:4px;padding:4px 0;display:none;font-size:12px;min-width:120px;user-select:none}
+#ctxmenu div{padding:6px 16px;cursor:pointer;white-space:nowrap;color:#222}
+#ctxmenu div:hover{background:#e9f2fb}
+#ctxmenu .sep{height:1px;background:#eee;padding:0;margin:4px 0;cursor:default}
+/* ==================== 观感优化：只改视觉，不动布局与任何功能 ====================
+   放在最末尾，靠层叠顺序覆盖上面的旧值。要撤回只需删掉这一整段。 */
+
+/* 1) 字体：宋体在屏幕上字形干瘪，是"看着土"的首因；换系统界面字体 */
+body{
+  font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Segoe UI",Tahoma,sans-serif;
+  font-size:12.5px; color:#1f2328; background:#f4f5f7;
+}
+
+/* 2) 顶部条与状态条：配色收敛，去掉刺眼的明黄 */
+/* 顶栏保持整体蓝色(与选项卡/按钮统一)，只用金色标题字 + 一条细金边去呼应葫芦娃图标(深蓝配金，协调不突兀) */
+/* 顶栏用界面同款灰(#f0f0f0)，与面板融为一体；浅灰底上文字/按钮改深色 */
+.titlebar{background:#f0f0f0;height:40px;border-bottom:1px solid #cfcfcf}
+.titlebar .applogo{height:30px;width:30px;margin-right:8px;border-radius:5px;-webkit-app-region:no-drag;object-fit:contain}
+.speccombo{max-width:150px;font-size:12px;padding:1px 2px;border:1px solid #d0d5dd;border-radius:4px;background:#fff;color:#333}
+.titlebar .t{font-size:14px;font-weight:bold;letter-spacing:2px;color:#333}
+/* 顶栏授权/版本信息：到期时间 + 剩余天数 + 软件版本，右对齐贴近窗口按钮 */
+.titlebar .authbar{-webkit-app-region:no-drag;font-size:12px;color:#6a7178;margin-right:14px;white-space:nowrap;letter-spacing:.02em}
+.titlebar .authbar .exp{margin-right:12px}
+.titlebar .authbar .warn{color:#e81123;font-weight:bold}
+.titlebar .authbar .ver{color:#9aa2ab}
+.titlebar .btns button{color:#555}
+.titlebar .btns button:hover{background:rgba(0,0,0,.08)}
+.titlebar .btns .close:hover{background:#e81123;color:#fff}
+/* （原来给独立状态条写的米黄底已废弃——那个元素已合并进底部栏，配色统一在下面第 13 项） */
+.statusbar .hint{color:#8a7440}
+.statusbar.ok .hint{color:#37693f}
+.statusbar a{color:#28527a}
+
+/* 3) 选项卡：去掉描边感，用底部主色条表示选中 */
+.tabs{background:#eceef1;border-bottom:1px solid #d0d4d9}
+.tabs .tab{background:transparent;border:none;border-radius:0;margin:0;padding:7px 18px;color:#5b636d}
+.tabs .tab:hover{background:#e2e6ea;color:#1f2328}
+.tabs .tab.active{background:#f4f5f7;color:#1f2328;font-weight:600;top:0;
+  box-shadow:inset 0 -2px 0 #28527a}
+
+/* 4) 表格：重边框改浅横线 + 极淡斑马纹；竖线几乎隐去 */
+.tablewrap{border:1px solid #d7dbe0;background:#fff}
+th{
+  background:#eef1f5; color:#3a424c; font-weight:600;
+  border:none; border-bottom:1px solid #c9cfd6; border-right:1px solid #e6e9ed;
+  padding:6px 8px;
+}
+th[data-sort]:hover{background:#e3e8ee}
+td{border:none;border-bottom:1px solid #edeff2;border-right:1px solid #f4f5f7;padding:5px 8px;color:#252b33}
+tbody tr:nth-child(even){background:#fafbfc}
+tbody tr:hover{background:#eff5fc}
+
+/* 5) 数字列右对齐 + 等宽数字，价格/库存/销量一眼对齐 */
+td.price,td.num{text-align:right;font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+
+/* 6) 右侧面板：分组更清楚，去掉拥挤感 */
+.right{background:#f4f5f7;padding:8px;width:258px}
+.legend{color:#5b636d;font-weight:600;letter-spacing:.02em}
+
+/* 7) 按钮：保持朴素，但把悬停/按下反馈做清楚 */
+.btn{border:1px solid #c3c9d0;background:#fbfcfd;color:#1f2328;border-radius:3px;padding:5px 10px;transition:background .12s}
+.btn:hover:not(:disabled){background:#f0f3f6;border-color:#aeb6bf}
+.btn:active:not(:disabled){background:#e6eaef}
+.btn:disabled{color:#9aa1a9;background:#f2f3f5;border-color:#dcdfe3}
+.btn.primary{background:#28527a;border-color:#20456a;color:#fff}
+.btn.primary:hover:not(:disabled){background:#2f5f8c}
+.btn.primary:active:not(:disabled){background:#1f4568}
+.btn.danger{background:#fff;border-color:#d3a9a9;color:#a33a3a}
+.btn.danger:hover:not(:disabled){background:#fdf3f3}
+
+/* 8) 输入框：统一描边与聚焦反馈 */
+input[type=text],input[type=number],textarea,.kwarea{
+  border:1px solid #c3c9d0;border-radius:3px;background:#fff;color:#1f2328;padding:4px 6px;
+}
+input[type=text]:focus,input[type=number]:focus,textarea:focus,.kwarea:focus{
+  outline:none;border-color:#28527a;box-shadow:inset 0 0 0 1px rgba(40,82,122,.18);
+}
+
+/* 9) 日志区：等宽字体 + 行距，时间戳和数字看着整齐 */
+.log{
+  font-family:Consolas,"Cascadia Mono","Microsoft YaHei UI",monospace;
+  font-size:12px; line-height:1.65; background:#fcfcfd; color:#2b323b;
+}
+
+/* 10) 滚动条：细一点，不抢视线 */
+::-webkit-scrollbar{width:11px;height:11px}
+::-webkit-scrollbar-thumb{background:#c6ccd3;border-radius:6px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:#aab2bb;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* 11) 状态提示条挪到底部：顶部腾出来放 logo。
+   页面是纵向弹性布局，这里只用排序属性调位置，不动任何 HTML 结构。
+   顺手把它的分隔线从"下边框"改成"上边框"，贴在底部才顺眼。 */
+/* 状态条已与底部栏合并成同一个元素。配色刻意做安静：
+   去掉原来那块刺眼的米黄"警告底"，统一成中性浅灰，跟整体界面一个调子；
+   连接状态只靠左边那颗小圆点区分（红=未连 / 绿=已连），这是专业软件状态栏的常规做法。 */
+.bottombar.statusbar{
+  order:91; display:flex; align-items:center; gap:10px;
+  background:#f0f2f4; border-top:1px solid #dbdfe4; border-bottom:none; color:#5b636d;
+}
+.bottombar.statusbar.ok{background:#f0f2f4; border-top-color:#dbdfe4}
+.bottombar.statusbar #connText{color:#3a424c;font-weight:600}
+.bottombar.statusbar .hint{color:#858d96;font-size:11.5px}
+.bottombar.statusbar.ok .hint{color:#858d96}
+.bottombar.statusbar .dot{width:8px;height:8px;background:#cc5350;box-shadow:0 0 0 2px rgba(204,83,80,.15)}
+.bottombar.statusbar.ok .dot{background:#3f9c53;box-shadow:0 0 0 2px rgba(63,156,83,.16)}
+.bottombar.statusbar a{color:#28527a}
+.bottombar.statusbar a:hover{color:#1f4568}
+.bottombar.statusbar label{color:#5b636d}
+.bottombar.statusbar #countInfo{color:#3a424c}
+
+/* 12) 品牌区：贴在选项卡右侧，用竖线分隔 + 更浅的字重颜色，一眼看出不是标签、也点不动 */
+.tabs .brand{
+  margin-left:20px; padding-left:20px; display:flex; align-items:center; gap:7px;
+  flex-shrink:0; align-self:center; height:16px;
+  border-left:1px solid #d0d4d9; cursor:default; pointer-events:none;
+}
+.tabs .brand img{height:18px;width:auto;display:block}
+.tabs .brand .brandName{font-size:11.5px;font-weight:400;letter-spacing:.04em;color:#9aa2ab;white-space:nowrap}
+/* 当前用户微信版本号：显示在品牌区，便于区分/排查不同微信版本 */
+.tabs .brand .wxver{font-size:11.5px;color:#5a9a6a;white-space:nowrap;margin-left:10px;padding-left:10px;border-left:1px solid #d0d4d9}
+.tabs .brand .wxver:empty{display:none}
+.tabs .brand .authbar{font-size:11.5px;color:#6a7178;white-space:nowrap;margin-left:10px;padding-left:10px;border-left:1px solid #d0d4d9}
+.tabs .brand .authbar:empty{display:none}
+.tabs .brand .authbar .warn{color:#e81123;font-weight:600}
+/* 品牌区那个小 logo 与标题栏 logo 重复，隐藏掉，位置改显示软件版本 */
+.tabs .brand #brandLogo{display:none}
+.tabs .brand .brandName{color:#3d7ebf;font-weight:500}
+
+/* 13) 右侧面板放不下的根因是垂直空间不够（关键词页按钮特别多 + 底部多占了一行）。
+   两头一起省：把底部两条栏压矮，把右侧面板内部间距收紧，腾出约 30px。 */
+.statusbar{padding:2px 10px;line-height:1.5}
+.bottombar{padding:2px 10px;line-height:1.5}
+.right{padding:6px 8px 16px}
+.right .legend,.legend{margin:4px 0 3px}
+.right .btn{padding:4px 9px}
+.right label{line-height:1.45}
+.right input[type=text],.right input[type=number]{padding:3px 5px}
+.right .btn2{margin-bottom:4px}
+
+/* 找同行：长标题一行一条、只露开头，搜到哪条就亮哪条 */
+.peer-title-head{display:flex;align-items:baseline;gap:8px}
+.peer-title-head .legend{flex:1;margin:0}
+.peer-edit-link{font-weight:normal;color:#28527a;cursor:pointer;font-size:11px;flex-shrink:0}
+.peer-edit-link:hover{text-decoration:underline}
+.peer-title-box{height:220px;border:1px solid #c3c9d0;border-radius:3px;background:#fff;overflow:hidden;position:relative}
+.peer-title-box:focus{outline:none;border-color:#28527a;box-shadow:inset 0 0 0 1px rgba(40,82,122,.18)}
+.peer-title-list{height:100%;overflow:auto;font-size:12px;line-height:1.4}
+.peer-title-list .pt{display:flex;gap:6px;padding:3px 8px 3px 4px;white-space:nowrap;overflow:hidden;border-bottom:1px solid #f2f4f6}
+.peer-title-list .pt i{flex-shrink:0;color:#9aa2ab;font-style:normal;min-width:26px;text-align:right;font-variant-numeric:tabular-nums}
+.peer-title-list .pt b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:400;color:#252b33}
+.peer-title-list .pt.on{background:#d6ebff}
+.peer-title-list .pt.on i{color:#1a5fb4;font-weight:600}
+.peer-title-list .pt.on b{color:#143a66}
+.peer-title-list .ph{color:#9aa2ab;padding:14px 10px;line-height:1.7}
+#peerTitle.peer-title-ta{display:none;height:100%;width:100%;border:none;border-radius:0;resize:none;white-space:nowrap;overflow:auto;font-size:12px;line-height:1.5;padding:6px 8px}
+.peer-now{margin-top:6px;color:#1a5fb4;font-size:12px;flex-shrink:0}
+.peer-now .bar{display:block;height:3px;background:#e4e8ed;border-radius:2px;margin-top:5px;overflow:hidden}
+.peer-now .bar em{display:block;height:100%;background:#2b6cb0;width:0;border-radius:2px}
+
+/* 右侧：上面输入区撑满，下面按钮钉住；筛选收进弹窗，不再整页往下拉 */
+.page .right{overflow:hidden;padding-bottom:8px;min-height:0}
+.page .right .group.g-main{flex:1;min-height:0;display:flex;flex-direction:column;margin-bottom:6px}
+.page .right .group.g-main .kwarea{flex:1;height:auto !important;min-height:88px;resize:none}
+.page .right .group.g-ops{flex-shrink:0;margin-bottom:0}
+.page .right .group.g-ops .legend{display:none}
+.set-hint{color:#8a929a;font-size:11px;margin:3px 0 6px;line-height:1.45}
+.peer-title-box{height:auto;flex:1;min-height:88px}
+.setmask .dlg{width:400px;max-height:82vh;position:relative}
+.setmask .dlg-head{padding:12px 16px;align-items:center;position:relative;padding-right:36px}
+.setmask .dlg-head h3{margin:0;font-size:15px}
+.setmask .dlg-body{padding:8px 16px 14px}
+.setmask .dlg-foot{padding:10px 16px}
+.setmask .dlg-body .hint{color:#888;font-size:11px}
+</style>
+
+</head>
+<body>
+<div class="titlebar">
+  <img class="applogo" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='26' height='26'><rect width='26' height='26' rx='7' fill='%230f9f6e'/><text x='13' y='18' font-size='14' text-anchor='middle' fill='white' font-family='Microsoft YaHei'>微</text></svg>" alt="">
+  <span class="t">微上微 · 采集助手</span>
+  <div class="btns">
+    <button onclick="window.electron?.minimize?.()">─</button>
+    <button onclick="window.electron?.maximize?.()">▢</button>
+    <button class="close" onclick="window.electron?.close?.()">✕</button>
+  </div>
+</div>
+
+<div class="tabs">
+  <div class="tab active" data-tab="kw">关键词采集</div>
+  <div class="tab" data-tab="link">指定链接解析</div>
+  <div class="tab" data-tab="shop">整店采集</div>
+  <div class="tab" data-tab="peer">同行采集</div>
+  <div class="tab" data-tab="log">更新记录</div>
+  <!-- 品牌区：选项卡右侧空白处。图片放 runtime/proxy/logo.png 即自动显示；
+       文件不存在时 onerror 会把图片隐藏，只留文字，不会出现破图标。 -->
+  <div class="brand">
+    <img id="brandLogo" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='26' height='26'><rect width='26' height='26' rx='7' fill='%230f9f6e'/><text x='13' y='18' font-size='14' text-anchor='middle' fill='white' font-family='Microsoft YaHei'>微</text></svg>" alt="" onerror="this.style.display='none'">
+    <span class="brandName" id="appVerLabel">软件版本：v1.0.0</span>
+    <span class="wxver" id="wxVer"></span>
+    <span class="authbar" id="authBar"></span>
+  </div>
+</div>
+
+<div class="body">
+  <!-- ====== 关键词采集 ====== -->
+  <div class="page active" id="page-kw">
+    <div class="left">
+      <div class="tablewrap">
+        <table>
+          <thead><tr>
+            <th style="width:44px" data-sort="i">序号</th>
+            <th style="width:120px" data-sort="productId">商品ID</th>
+            <th data-sort="title">宝贝标题</th>
+            <th style="width:70px" data-sort="sellingPrice">到手价</th>
+            <th style="width:70px" data-sort="sales">销量</th>
+            <th style="width:60px" data-sort="evalCount" title="评论数（点右侧「补查评论数」）">评论数</th>
+            <th style="width:90px" data-sort="keyword">关键词</th>
+            <th style="width:120px" data-sort="shop">店铺</th>
+            <th style="width:70px" data-sort="shopSold" title="整店累计已售（店铺主页头部的「已售 X」）">店铺已售</th>
+          </tr></thead>
+          <tbody id="kwBody"></tbody>
+        </table>
+      </div>
+      <div class="log" id="kwLog"></div>
+    </div>
+    <div class="right">
+      <div class="group g-main">
+        <div class="legend">设置 关键词（一行一个）</div>
+        <textarea class="kwarea" id="kwInput" placeholder="袜子&#10;男装&#10;水果"></textarea>
+      </div>
+      <div class="group g-ops">
+        <div class="btn2" style="margin-bottom:6px">
+          <button class="btn primary" id="btnStart" onclick="startKw()">开始采集</button>
+          <button class="btn danger" id="btnStop" onclick="stopKw()" disabled>停止采集</button>
+        </div>
+        <button class="btn" style="width:100%" onclick="openSet('kwSetMask')">筛选设置</button>
+        <div class="set-hint" id="kwSetHint"></div>
+        <div class="btn2" style="margin-top:4px">
+          <button class="btn" onclick="saveText('kw')">保存为文本</button>
+          <button class="btn" onclick="saveCsv('kw')">保存为CSV</button>
+        </div>
+        <button class="btn" style="width:100%;margin-top:6px" onclick="copyAllKwIds()">复制所有商品ID</button>
+        <button class="btn" style="width:100%;margin-top:6px" onclick="copyAllKwTitles()">复制所有商品名称</button>
+        <button class="btn" style="width:100%;margin-top:6px" onclick="copyAllKwShops()">复制所有店铺名称</button>
+        <button class="btn" style="width:100%;margin-top:6px" onclick="fillEvalCounts('kw')"
+          title="给列表里的商品补查评论数（好评/差评/有图悬停可见）">补查评论数</button>
+        <div class="btn2" style="margin-top:6px">
+          <button class="btn" onclick="clearTable('kw')">清空列表</button>
+          <button class="btn danger" onclick="purgeAll('kw')">彻底清空</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====== 指定链接解析 ====== -->
+  <div class="page" id="page-link">
+    <div class="left">
+      <div class="tablewrap">
+        <table>
+          <thead><tr>
+            <th style="width:36px">序号</th>
+            <th style="width:120px" data-sort="productId">产品ID</th>
+            <th data-sort="title">产品标题</th>
+            <th style="width:55px" data-sort="catId">类目</th>
+            <th style="width:40px" data-sort="skuCount">SKU</th>
+            <th style="width:150px" data-sort="saleAttrsText">规格</th>
+            <th style="width:60px" data-sort="originPrice">原价</th>
+            <th style="width:60px" data-sort="sellingPrice">到手价</th>
+            <th style="width:50px" data-sort="totalStock">库存</th>
+            <th style="width:50px" data-sort="totalSold">销量</th>
+            <th style="width:55px" data-sort="evalCount" title="评论数（悬停单元格看好评/差评/有图）">评论数</th>
+            <th style="width:70px" data-sort="shopProductCount">店铺商品数</th>
+            <th style="width:70px" data-sort="shopSold" title="整店累计已售（店铺主页头部的「已售 X」）">店铺已售</th>
+            <th style="width:40px" data-sort="headImgCount">主图数</th>
+            <th style="width:40px" data-sort="detailImgCount">详情图数</th>
+            <th style="width:50px" data-sort="captured">状态</th>
+          </tr></thead>
+          <tbody id="linkBody"></tbody>
+        </table>
+      </div>
+      <div class="log" id="linkLog"></div>
+    </div>
+    <div class="right">
+      <div class="group g-main">
+        <div class="legend">商品ID / 链接（一行一个）<span id="linkCount" style="color:#2b8a3e;font-weight:normal;float:right">0 条</span></div>
+        <textarea class="kwarea" id="linkInput" placeholder="10000879650450&#10;或粘贴带 productId 的链接" oninput="var n=this.value.split(/\r?\n/).filter(function(s){return s.trim()}).length;var c=document.getElementById('linkCount');if(c)c.textContent=n+' 条'"></textarea>
+      </div>
+      <div class="group g-ops">
+        <div class="btn2" style="margin-bottom:6px">
+          <button class="btn primary" id="btnParse" onclick="startLink()">开始解析</button>
+          <button class="btn danger" id="btnParseStop" onclick="stopLink()" disabled>停止</button>
+        </div>
+        <button class="btn" style="width:100%" onclick="openSet('linkSetMask')">筛选设置</button>
+        <div class="set-hint" id="linkSetHint"></div>
+        <div class="row" style="gap:10px;margin-top:4px;flex-wrap:wrap">
+          <label><input type="checkbox" id="linkSkipDone" checked> 跳过已解析</label>
+          <label><input type="checkbox" id="linkShowPage" checked> 跳转展示</label>
+          <label><input type="checkbox" id="monitorOn" onchange="toggleMonitor(this.checked)"> 监控模式</label>
+          <label title="每件解析完顺手查一次评论数（全部/好评/差评/有图），表格多一列「评论数」；每件多花约 0.3 秒"><input type="checkbox" id="linkEvalCount"> 带评论数</label>
+        </div>
+        <button class="btn" style="width:100%;margin-top:6px" onclick="exportLinkBatch()"
+          title="选一个文件夹，把这批解析结果（明细表 + 每个商品的数据文件）单独存过去">导出这批结果</button>
+        <button class="btn" style="width:100%;margin-top:6px" onclick="fillEvalCounts('link')"
+          title="给列表里还没有评论数的商品补查评论数（历史恢复的数据、或解析时没勾「带评论数」的）">补查评论数</button>
+        <div class="btn2" style="margin-top:6px">
+          <button class="btn" onclick="clearTable('link')">清空列表</button>
+          <button class="btn danger" onclick="purgeAll('link')">彻底清空</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====== 整店采集 ====== -->
+  <div class="page" id="page-shop">
+    <div class="left">
+      <div class="tablewrap">
+        <table>
+          <thead><tr>
+            <th style="width:44px">序号</th>
+            <th style="width:120px" data-sort="productId">商品ID</th>
+            <th data-sort="title">宝贝标题</th>
+            <th style="width:80px" data-sort="postPrice">价格</th>
+            <th style="width:70px" data-sort="sold">销量</th>
+            <th style="width:60px" data-sort="evalCount" title="评论数（悬停单元格看好评/差评/有图）">评论数</th>
+            <th style="width:160px" data-sort="shop">所属店铺</th>
+            <th style="width:80px" data-sort="shopTotal" title="该店铺商品总数（整店规模）">店铺商品数</th>
+            <th style="width:70px" data-sort="shopSold" title="整店累计已售（店铺主页头部的「已售 X」）">店铺已售</th>
+          </tr></thead>
+          <tbody id="shopBody"></tbody>
+        </table>
+      </div>
+      <div class="log" id="shopLog"></div>
+    </div>
+    <div class="right">
+      <div class="group g-main">
+        <div class="legend">店铺名称（一行一个）</div>
+        <textarea class="kwarea" id="shopNames" placeholder="粘贴店铺名，一行一个"></textarea>
+      </div>
+      <div class="group g-ops">
+        <button class="btn primary" style="width:100%" id="btnShopStart" onclick="startShopDeep()">开始采集</button>
+        <button class="btn danger" style="width:100%;margin-top:6px" id="btnShopStop" onclick="stopShopDeep()" disabled>停止</button>
+        <button class="btn" style="width:100%;margin-top:6px" onclick="openSet('shopSetMask')">筛选设置</button>
+        <div class="set-hint" id="shopSetHint"></div>
+        <div class="btn2" style="margin-top:4px">
+          <button class="btn" onclick="saveShopText()">保存TXT</button>
+          <button class="btn" onclick="saveShopCsv()">保存CSV</button>
+        </div>
+        <button class="btn" style="width:100%;margin-top:6px" onclick="copyAllShopIds(this)">复制所有商品ID</button>
+        <button class="btn" style="width:100%;margin-top:6px" onclick="fillEvalCounts('shop')"
+          title="给列表里还没有评论数的商品补查评论数（采集时没勾「带评论数」的话用这个）">补查评论数</button>
+        <div class="btn2" style="margin-top:6px">
+          <button class="btn" onclick="clearTable('shop')">清空列表</button>
+          <button class="btn danger" onclick="purgeAll('shop')">彻底清空</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====== 同行采集 ====== -->
+  <div class="page" id="page-peer">
+    <div class="left">
+      <div class="tablewrap">
+        <table>
+          <thead><tr>
+            <th style="width:34px"><input type="checkbox" id="peerAll" onclick="togglePeerAll(this)"></th>
+            <th style="width:40px">排名</th>
+            <th data-sort="shop">同行店铺</th>
+            <th style="width:70px" data-sort="sameCount">同款数</th>
+            <th style="width:84px" data-sort="totalProducts">商品总数</th>
+            <th style="width:70px" data-sort="shopSold" title="整店累计已售（店铺主页头部的「已售 X」）">店铺已售</th>
+            <th style="width:170px" data-sort="appid">店铺appid</th>
+          </tr></thead>
+          <tbody id="peerBody"></tbody>
+        </table>
+      </div>
+      <div class="log" id="peerLog"></div>
+    </div>
+    <div class="right">
+      <div class="group g-main">
+        <div class="peer-title-head">
+          <div class="legend">商品长标题 <span id="peerTitleCnt" style="color:#888;font-weight:normal"></span></div>
+          <span class="peer-edit-link" id="peerTitleEditBtn" onclick="togglePeerTitleEdit()">编辑原文</span>
+        </div>
+        <div class="peer-title-box" id="peerTitleBox" tabindex="0" title="点这里粘贴，一行一条">
+          <div id="peerTitleList" class="peer-title-list"></div>
+          <textarea class="kwarea peer-title-ta" id="peerTitle" wrap="off" placeholder="一行一条商品长标题，可一次贴很多条"></textarea>
+        </div>
+        <div id="peerNow" class="peer-now"></div>
+      </div>
+      <div class="group g-ops">
+        <div class="btn2" style="margin-bottom:6px">
+          <button class="btn primary" id="btnPeerFind" onclick="findPeers()">找同行</button>
+          <button class="btn danger" id="btnPeerStop" onclick="stopPeers()" disabled>停止</button>
+        </div>
+        <button class="btn" style="width:100%" onclick="openSet('peerSetMask')">筛选设置</button>
+        <div class="set-hint" id="peerSetHint"></div>
+        <button class="btn primary" style="width:100%" onclick="collectPeers()">采集选中同行（只要有销量）</button>
+        <div class="btn2" style="margin-top:6px">
+          <button class="btn" onclick="clearTable('peer')">清空列表</button>
+          <button class="btn danger" onclick="purgeAll('peer')">彻底清空</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====== 更新记录 ====== -->
+  <div class="page" id="page-log">
+    <div class="log-wrap">
+      <div class="log-head">更新记录</div>
+      <div class="log-sub">每次大版本更新的改动都记录在这里，最新的在最上面。</div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.1.2</span>
+          <span class="ver-tag">监控可用</span>
+          <span class="ver-date">2026-09-09</span>
+        </div>
+        <ul>
+          <li>「监控模式」现在只要底部显示「已连接小店」就能用：你在微信里手动点开的商品会自动收进表格，无需任何额外驱动、不改系统代理、不装证书。</li>
+          <li>反应更快；个别商品第一次没抓到会自动重试补上，通常停在详情页一两秒即可。</li>
+          <li>实时记录不再被覆盖：每次点「开始采集」都会新存一份带时间的 Excel（如 整店采集_实时记录_2026-09-09_23-52-03.xlsx），上一次采的数据一直保留、不会被清掉。</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.1.1</span>
+          <span class="ver-tag blue">提示优化</span>
+          <span class="ver-date">2026-09-08</span>
+        </div>
+        <ul>
+          <li>优化了状态提示：关键词 / 整店 / 同行 / 指定链接采集正常时，不再弹出吓人的红色“采集不可用”提示——之前那是误报，采集其实一直能用。</li>
+          <li>「监控模式」（在微信里手动浏览、自动收录商品）需要额外的系统权限才能开启；只有当你要用它、而它没能开启时，才会给一句说明，其余采集都照常使用。</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.1.0</span>
+          <span class="ver-tag">重要修复</span>
+          <span class="ver-date">2026-09-08</span>
+        </div>
+        <ul>
+          <li>修复部分电脑上“采集用不了 / 采不到数据”的问题：本版起请以<b>管理员身份</b>运行——打开时弹出的窗口点“是”即可，之后就能正常采集。</li>
+          <li>若打开后被安全软件（火绒 / 360 / 电脑管家等）拦截，请把本软件加入其白名单 / 信任区，再重新打开。</li>
+          <li>采集更稳定，数据更完整。</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.0.9</span>
+          <span class="ver-tag">规格更全</span>
+          <span class="ver-date">2026-09-07</span>
+        </div>
+        <ul>
+          <li>规格名称采得更准了：像枕头（型号 + 组合）、面包（1斤 / 2斤）这种多规格商品，每个规格叫什么、多少钱，现在都能对应上，导出后直接能用</li>
+          <li>规格名里那些“百分之多少的人选择”之类的字样会自动去掉，更干净</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.0.8</span>
+          <span class="ver-tag blue">更稳更好用</span>
+          <span class="ver-date">2026-09-06</span>
+        </div>
+        <ul>
+          <li>导出内容更全：主图、详情图、视频链接、评论数都能一起导出</li>
+          <li>四个采集功能各自一个文件夹，边采边存 Excel，关软件也不会丢</li>
+          <li>支持直接粘“微信小店口令”采整店，不用再手动找店名</li>
+          <li>挂机采集更稳：小程序卡住时会自动等待恢复，不再空跑</li>
+          <li>解决了个别电脑装好打不开、以及采集时偶尔断网的问题</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.0.7</span>
+          <span class="ver-tag blue">体验优化</span>
+          <span class="ver-date">2026-09-04</span>
+        </div>
+        <ul>
+          <li>采集更顺畅，减少了偶尔卡住的情况</li>
+          <li>商品规格显示更完整</li>
+          <li>采集过程中的提示更直白好懂</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.0.6</span>
+          <span class="ver-tag gray">新增同行采集</span>
+          <span class="ver-date">2026-09-01</span>
+        </div>
+        <ul>
+          <li>新增“同行采集”：输入商品标题，就能找到卖同款的店铺，按商品数量排序</li>
+          <li>整店采集支持“跳过已采”，中途停了再开可以接着采，不用从头来</li>
+          <li>大店采集更流畅</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.0.5</span>
+          <span class="ver-tag gray">新增整店采集</span>
+          <span class="ver-date">2026-08-30</span>
+        </div>
+        <ul>
+          <li>新增“整店采集”：输入店名或店铺链接，整店商品一次采完</li>
+          <li>支持导出 Excel / CSV，需要哪些列自己选</li>
+          <li>详情图、商品参数采得更全</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.0.4</span>
+          <span class="ver-tag gray">新增链接解析</span>
+          <span class="ver-date">2026-08-27</span>
+        </div>
+        <ul>
+          <li>新增“指定链接解析”：粘贴商品 ID 或链接，批量查商品详情</li>
+          <li>采集结果自动保存，重开软件列表还在</li>
+          <li>修复个别商品价格显示不对的问题</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.0.3</span>
+          <span class="ver-tag gray">新增关键词采集</span>
+          <span class="ver-date">2026-08-24</span>
+        </div>
+        <ul>
+          <li>新增“关键词采集”：按关键词批量采商品，可按销量 / 价格排序</li>
+          <li>支持按价格、销量区间筛选商品</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.0.2</span>
+          <span class="ver-tag gray">连接优化</span>
+          <span class="ver-date">2026-08-21</span>
+        </div>
+        <ul>
+          <li>连接微信小店更稳定，减少采集中途掉线</li>
+          <li>支持软件内一键更新到新版本</li>
+        </ul>
+      </div>
+
+      <div class="ver-block">
+        <div class="ver-line">
+          <span class="ver-no">v1.0.0.1</span>
+          <span class="ver-tag gray">首个版本</span>
+          <span class="ver-date">2026-08-18</span>
+        </div>
+        <ul>
+          <li>正式版本发布，支持采集微信小店商品的标题、规格、价格、主图</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 状态条与底部栏合并成同一行：省掉一整行高度，右侧面板按钮不再被挤出可视区。
+     id="statusbar" 必须保留——脚本靠它切换连接状态的配色。 -->
+<div class="bottombar statusbar" id="statusbar">
+  <span><span class="dot"></span><b id="connText">未连接小店</b></span>
+  <span class="hint" id="connHint">首次使用：请先在微信里打开「微信小店」，并保持打开（只需第一次手动开一次）。</span>
+  <span class="sp" style="flex:1"></span>
+  <label><input type="checkbox" id="autoSave" checked> 自动保存到文件</label>
+  <label><input type="checkbox" id="autoScroll" checked> 滚动显示最新</label>
+  <a onclick="window.electron?.alignWindow?.()" style="margin-left:8px">对齐窗口</a>
+  <a onclick="openBanned()" title="设置违规词，采集时命中的商品直接过滤">违规词过滤</a>
+  <a onclick="window.electron?.openOutput?.()">打开文件夹</a>
+  <a onclick="window.electron?.openUrl?.('https://dldir1v6.qq.com/weixin/Universal/Windows/WeChatWin_4.1.12.exe')" title="下载微信 4.1.12.55（WMPF 25364，采集器支持的版本）">下载微信</a>
+  <a onclick="checkConn()">重新检测</a>
+  <span id="countInfo" style="margin-left:6px">共 0 件</span>
+</div>
+
+<!-- 违规词过滤设置弹窗 -->
+<div class="mask" id="bannedMask">
+  <div class="dlg" style="width:460px">
+    <div style="padding:14px 18px;border-bottom:1px solid #eee;display:flex;align-items:center">
+      <b style="flex:1;font-size:15px">违规词过滤</b>
+      <span style="cursor:pointer;color:#999;font-size:16px" onclick="closeBanned()">✕</span>
+    </div>
+    <div style="padding:16px 18px">
+      <p style="color:#666;margin:0 0 10px;line-height:1.7">一行一个违规词。采集时商品标题只要<b>包含</b>其中任意一个，就直接过滤掉、不入库、不导出，并在日志里提示。不区分大小写，改完立即对所有采集生效。</p>
+      <textarea id="bannedText" oninput="updateBannedTip()" spellcheck="false"
+        style="width:100%;height:220px;box-sizing:border-box;padding:10px;border:1px solid #cfcfcf;border-radius:6px;font-size:13px;line-height:1.7;resize:vertical;font-family:Consolas,monospace"
+        placeholder="例如：&#10;代购&#10;高仿&#10;正品保证&#10;微信同款"></textarea>
+      <div style="margin-top:12px;display:flex;gap:8px;align-items:center">
+        <button class="btn primary" onclick="saveBanned()">保存</button>
+        <button class="btn" onclick="closeBanned()">取消</button>
+        <span class="hint" id="bannedCntTip" style="margin-left:auto;color:#888"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 详情弹窗 -->
+<div class="mask" id="mask">
+  <div class="dlg" style="position:relative">
+    <span class="x" onclick="closeDlg()">✕</span>
+    <div class="dlg-head">
+      <img id="dImg" src="" onerror="this.style.display='none'">
+      <div class="info">
+        <h3 id="dTitle">商品详情</h3>
+        <div class="price-row">
+          <span class="price-now" id="dPrice"></span>
+          <span class="price-orig" id="dOrigPrice"></span>
+          <span class="tag" id="dPromo" style="display:none"></span>
+        </div>
+      </div>
+    </div>
+    <div class="dlg-body">
+      <div class="kv" id="dKv"></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn primary" onclick="copyAllDetail(this)">复制全部</button>
+      <button class="btn" onclick="closeDlg()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 各页筛选设置：点「筛选设置」弹出，输入框 id 不变 -->
+<div class="mask setmask" id="kwSetMask" onclick="if(event.target===this)closeSet('kwSetMask')">
+  <div class="dlg">
+    <div class="dlg-head"><h3>关键词 · 筛选设置</h3><span class="x" onclick="closeSet('kwSetMask')">×</span></div>
+    <div class="dlg-body">
+      <div class="row" style="gap:12px">
+        <label><input type="checkbox" id="fPost"> 包邮</label>
+        <label><input type="checkbox" id="f7day"> 7天无理由</label>
+        <label><input type="checkbox" id="fGood"> 好评多</label>
+        <label><input type="checkbox" id="fShop"> 好店</label>
+      </div>
+      <div class="row">
+        <label class="fl"><input type="checkbox" id="fPriceOn"> 价格</label>
+        <input type="number" id="fPriceMin" class="mini" value="0"> - <input type="number" id="fPriceMax" class="mini" value="99999"> 元
+      </div>
+      <div class="row">
+        <label class="fl"><input type="checkbox" id="fSalesOn"> 销量</label>
+        <input type="number" id="fSalesMin" class="mini" value="0"> - <input type="number" id="fSalesMax" class="mini" value="99999">
+      </div>
+      <div class="row" title="按评论数筛：不在区间的商品不进表格。每件要多查一次评论数（约 0.5 秒），几百件会慢一点">
+        <label class="fl"><input type="checkbox" id="fEvalOn"> 评论数</label>
+        <input type="number" id="fEvalMin" class="mini" placeholder="最低" min="0"> - <input type="number" id="fEvalMax" class="mini" placeholder="最高" min="0">
+      </div>
+      <div class="row">
+        <label class="fl"><input type="checkbox" id="fHanOn"> 汉字≥</label>
+        <input type="number" id="fHan" class="mini" value="50"> % <span class="hint">滤英文/乱码</span>
+      </div>
+      <div class="row">
+        排序：
+        <select id="fSort">
+          <option value="综合">综合</option>
+          <option value="销量">销量</option>
+          <option value="价格升">价格从低到高</option>
+          <option value="价格降">价格从高到低</option>
+        </select>
+      </div>
+      <div class="row" style="gap:12px">
+        <label><input type="checkbox" id="fDupTitle" checked> 去重标题</label>
+        <label><input type="checkbox" id="fDupId" checked> 去重ID</label>
+      </div>
+      <div class="row"><label><input type="checkbox" id="fViewDetail" checked> 左键查看详情</label></div>
+      <div class="row"><label class="fl">每个词翻</label><input type="number" id="maxPages" value="10" min="1" max="300" style="width:56px"> 页</div>
+    </div>
+    <div class="dlg-foot"><button class="btn primary" onclick="closeSet('kwSetMask')">完成</button></div>
+  </div>
+</div>
+
+<div class="mask setmask" id="linkSetMask" onclick="if(event.target===this)closeSet('linkSetMask')">
+  <div class="dlg">
+    <div class="dlg-head"><h3>链接解析 · 筛选设置</h3><span class="x" onclick="closeSet('linkSetMask')">×</span></div>
+    <div class="dlg-body">
+      <div class="row"><label class="fl"><input type="checkbox" id="linkPriceOn"> 到手价</label>
+        <input type="number" id="linkPriceMin" placeholder="最低" style="width:48px">－<input type="number" id="linkPriceMax" placeholder="最高" style="width:48px"> 元</div>
+      <div class="row"><label class="fl"><input type="checkbox" id="linkSalesOn"> 销量</label>
+        <input type="number" id="linkSalesMin" placeholder="最低" style="width:48px">－<input type="number" id="linkSalesMax" placeholder="最高" style="width:48px"></div>
+      <div class="row" title="按评论数筛：不在区间的商品不进表格（勾了会自动带评论数）"><label class="fl"><input type="checkbox" id="linkEvalOn"> 评论数</label>
+        <input type="number" id="linkEvalMin" placeholder="最低" min="0" style="width:48px">－<input type="number" id="linkEvalMax" placeholder="最高" min="0" style="width:48px"></div>
+      <div class="row"><label class="fl">每件间隔</label>
+        <input type="number" id="linkDelayMin" value="1" min="0" max="60" step="0.1" style="width:42px">~<input type="number" id="linkDelayMax" value="3" min="0" max="60" step="0.1" style="width:42px"> 秒 <span class="hint">被限流就调大</span></div>
+      <div class="row"><label class="fl">解析等待</label>
+        <input type="number" id="linkWaitMin" value="1" min="0" max="60" step="0.5" style="width:44px">~<input type="number" id="linkWaitMax" value="5" min="1" max="120" step="0.5" style="width:44px"> 秒 <span class="hint">漏采多就调大</span></div>
+      <p class="hint" style="margin-top:8px;line-height:1.6">跳转展示：微信里会一件件翻给你看，速度会慢一些。<br>监控模式：你在微信里点开、刷到的商品会自动收进表格。</p>
+    </div>
+    <div class="dlg-foot"><button class="btn primary" onclick="closeSet('linkSetMask')">完成</button></div>
+  </div>
+</div>
+
+<div class="mask setmask" id="shopSetMask" onclick="if(event.target===this)closeSet('shopSetMask')">
+  <div class="dlg">
+    <div class="dlg-head"><h3>整店采集 · 筛选设置</h3><span class="x" onclick="closeSet('shopSetMask')">×</span></div>
+    <div class="dlg-body">
+      <div class="row"><label class="fl" style="width:58px"><input type="checkbox" id="shopPriceOn"> 券后价</label>
+        <input type="number" id="shopPriceMin" placeholder="最低" style="width:44px">－<input type="number" id="shopPriceMax" placeholder="最高" style="width:44px"> 元</div>
+      <div class="row"><label class="fl" style="width:58px"><input type="checkbox" id="shopSalesOn"> 销量</label>
+        <input type="number" id="shopSalesMin" placeholder="最低" style="width:44px">－<input type="number" id="shopSalesMax" placeholder="最高" style="width:44px"></div>
+      <div class="row" title="按评论数筛：不在区间的商品不进表格（勾了会自动带评论数，每件多约 0.5 秒）"><label class="fl" style="width:58px"><input type="checkbox" id="shopEvalOn"> 评论数</label>
+        <input type="number" id="shopEvalMin" placeholder="最低" min="0" style="width:44px">－<input type="number" id="shopEvalMax" placeholder="最高" min="0" style="width:44px"></div>
+      <div class="row" title="按【整店商品总数】筛：只采规模在这个范围内的店铺，不在范围的整店跳过。留空=不限"><label class="fl" style="width:58px">商品数</label>
+        <input type="number" id="shopCountMin" placeholder="最低" style="width:44px">－<input type="number" id="shopCountMax" placeholder="最高" style="width:44px"> 条 <span class="hint">整店规模</span></div>
+      <div class="row"><label><input type="checkbox" id="shopSkipDup" checked> 跳过已采过的商品（省时间）</label></div>
+      <div class="row"><label><input type="checkbox" id="shopHasSales"> 只要有销量的商品（销量&gt;0）</label></div>
+      <div class="row"><label title="每件多查一次评论数（好评/差评/有图一起），几百件的店会多花一两分钟；不勾也可以采完后点「补查评论数」"><input type="checkbox" id="shopEvalCount"> 带评论数（每件多约 0.3 秒）</label></div>
+      <div class="row"><label class="fl" style="width:58px">每店采前</label>
+        <input type="number" id="shopTopN" placeholder="不限" min="1" max="9999" style="width:44px"> 件 <span class="hint">每店采够这么多件就停，换下一家</span></div>
+      <div class="row"><label class="fl" style="width:58px">每件间隔</label>
+        <input type="number" id="shopDelayMin" value="1" min="0" max="60" step="0.1" style="width:44px">~<input type="number" id="shopDelayMax" value="3" min="0" max="60" step="0.1" style="width:44px"> 秒</div>
+    </div>
+    <div class="dlg-foot"><button class="btn primary" onclick="closeSet('shopSetMask')">完成</button></div>
+  </div>
+</div>
+
+<div class="mask setmask" id="peerSetMask" onclick="if(event.target===this)closeSet('peerSetMask')">
+  <div class="dlg">
+    <div class="dlg-head"><h3>找同行 · 筛选设置</h3><span class="x" onclick="closeSet('peerSetMask')">×</span></div>
+    <div class="dlg-body">
+      <div class="row"><label class="fl">参考价格</label><input type="number" id="peerPrice" placeholder="选填" style="width:56px"> 元</div>
+      <div class="row"><label class="fl">价格容差</label>±<input type="number" id="peerPriceTol" value="15" min="0" max="100" style="width:44px"> %</div>
+      <div class="row"><label class="fl">标题相似</label>≥<input type="number" id="peerSim" value="30" min="5" max="100" style="width:44px"> % <span class="hint">同类商品一般 30% 上下</span></div>
+      <div class="row"><label class="fl">至少商品</label><input type="number" id="peerMinProducts" value="0" min="0" style="width:56px"> 件</div>
+      <div class="row"><label class="fl">同行上限</label><input type="number" id="peerMaxShops" value="10" min="1" max="1000" style="width:56px"> 家</div>
+      <div class="row"><label class="fl">搜索翻页</label><input type="number" id="peerSearchPages" value="10" min="1" max="100" style="width:56px"> 页 <span class="hint">上限，到底提前停</span></div>
+      <div class="row"><label class="fl">每店翻页</label><input type="number" id="peerMaxScroll" value="40" min="3" max="500" style="width:56px"> 次 <span class="hint">接口拿不到才滚</span></div>
+      <div class="row"><label><input type="checkbox" id="peerSortSales" checked> 按销量搜</label> <span class="hint">找卖得多的同行</span></div>
+    </div>
+    <div class="dlg-foot"><button class="btn primary" onclick="closeSet('peerSetMask')">完成</button></div>
+  </div>
+</div>
+
+<!-- 通用确认弹窗（替代原生 confirm，避免弹窗标题显示程序内部名） -->
+<div class="mask" id="confirmMask">
+  <div class="dlg" style="width:340px;max-height:none">
+    <div class="dlg-head" style="padding:14px 18px 8px"><h3 id="confirmTitle" style="margin:0;font-size:15px">提示</h3></div>
+    <div class="dlg-body" style="padding:6px 18px 4px"><div id="confirmMsg" style="font-size:13px;line-height:1.7;color:#333;white-space:pre-wrap"></div></div>
+    <div class="dlg-foot" style="justify-content:flex-end">
+      <button class="btn" id="confirmCancel">取消</button>
+      <button class="btn danger" id="confirmOk">确定</button>
+    </div>
+  </div>
+</div>
+
+
+<script src="app-wsw.js"></script>
+</body>
+</html>

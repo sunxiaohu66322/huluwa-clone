@@ -19,7 +19,10 @@ const { detect } = require('./lib/wechat');
 const { normalizeProduct } = require('./lib/parse');
 const { extractVideoUrls } = require('./lib/video');
 const store = require('./lib/store');
-const proxy18801 = require('./lib/proxy18801');
+const cdp = require('./lib/cdp');
+// 2026-10-22：18801 必须留给真 proxy-service.exe（SunnyNet 抓包引擎）。
+// 旧 lib/proxy18801.js 是假服务，占了端口导致真引擎起不来 → attached=0、恒 0 件。
+const proxysvc = require('./lib/proxysvc');
 
 const PORT = Number(process.env.WSW_PORT || 18802);
 const HOST = '127.0.0.1';
@@ -121,6 +124,8 @@ function ingest(rawList, source) {
       price: norm.price_min,
       priceMax: norm.price_max,
       salesText: norm.sales_text || '',
+      evalCount: norm.eval_count == null ? null : norm.eval_count,
+      shopSold: norm.shop_sold == null ? null : norm.shop_sold,
       skuCount: norm.sku_count || 0,
       skus: norm.skus || [],
       images: imgs.head || [],
@@ -134,6 +139,54 @@ function ingest(rawList, source) {
     };
     const r = store.upsertProduct(rec);
     saved.push({ productId: rec.productId, title: rec.title, action: r.action, videos: videos.length });
+  }
+  return saved;
+}
+
+/**
+ * ★ CDP 兜底入库（2026-10-22）
+ * 背景：引擎 /collect/keyword 在「跳搜索页」后小程序 context 重建（旧 ctx 4 消失、
+ * 新 ctx 6 承载结果），引擎仍绑旧 ctx → 滚动照做、数据恒为 0。
+ * 这里改用 lib/cdp.js 实时探测有数据的 context 再提取。
+ * 注意：CDP 路径拿不到真实 productId（半原生小程序，ID 在原生层），
+ * 用「标题+价格+店铺」合成稳定键并打标 idSynthetic，供后续替换。
+ */
+function ingestFromCdp(products, source) {
+  const saved = [];
+  for (const p of (products || [])) {
+    const title = String(p.title || '').trim();
+    if (!title) continue;
+    const price = (p.price_value == null || !Number.isFinite(Number(p.price_value))) ? null : Number(p.price_value);
+    const productId = p.product_id ? String(p.product_id) : cdp.syntheticId(p);
+    const rec = {
+      productId,
+      title,
+      shop: p.shop_name || '',
+      shopId: '',
+      appid: p.appid || '',
+      price,
+      priceMax: null,
+      salesText: p.sales_text || '',
+      evalCount: null,
+      shopSold: null,
+      skuCount: 0,
+      skus: [],
+      images: p.image_url ? [p.image_url] : [],
+      detailImgs: [],
+      qualImgs: [],
+      videos: [],
+      videoCount: 0,
+      captureLevel: 'list',
+      idSynthetic: !p.product_id,
+      source: source || 'cdp',
+      collectedAt: new Date().toISOString(),
+    };
+    try {
+      const r = store.upsertProduct(rec);
+      saved.push({ productId, title: title.slice(0, 40), action: r && r.action, synthetic: rec.idSynthetic });
+    } catch (e) {
+      console.log('  [cdp] 入库失败 ' + title.slice(0, 24) + ': ' + e.message);
+    }
   }
   return saved;
 }
@@ -164,21 +217,57 @@ async function readCurrentPage() {
 }
 
 // ---------------- 业务动作 ----------------
+/**
+ * ★ 真实会话探活（2026-10-22）
+ * attached=1 只说明 frida 注入成功，不代表小程序页面可操作。
+ * 实测铁证：同一时刻 /drive/status 报 attached=1、contexts=5，
+ *           而 /collect/keyword 回 {"ok":false,"error":"appservice-not-found (小程序是否已连入调试?)"}。
+ * 所以用 /drive/nav 传一个必然不存在的路径做无害探针 —— 它只读当前路由、不改变页面
+ * （实测连调 4 个不同 path，页面始终停在 productDetail）。
+ */
+async function probeSession() {
+  const r = await engine.nav('/__wsw_probe__').catch((e) => ({ ok: false, text: String((e && e.message) || e) }));
+  if (!r || !r.ok) {
+    return { reachable: false, reason: (r && (r.text || r.error)) || 'nav 无响应' };
+  }
+  const arr = Array.isArray(r.json) ? r.json : [];
+  const navs = arr.filter((x) => typeof x.value === 'string' && x.value.indexOf('nav:') === 0);
+  const renderOnly = arr.filter((x) => typeof x.value === 'string' && x.value.indexOf('wx is not defined') >= 0);
+  if (!navs.length) {
+    return { reachable: false, reason: '没有可用的小程序逻辑层上下文', renderOnlyCtx: renderOnly.length };
+  }
+  const routes = Array.from(new Set(navs.map((x) => String(x.value).slice(4))));
+  return {
+    reachable: true,
+    route: routes[0] || '',
+    routes,
+    contexts: navs.length,
+    renderOnlyCtx: renderOnly.length,
+  };
+}
+
 async function actionStatus() {
-  const [attach, wx] = await Promise.all([
+  const [attach, wx, proxy] = await Promise.all([
     engine.attachInfo(),
     Promise.resolve(detect()),
+    proxysvc.status().catch((e) => ({ reachable: false, error: String((e && e.message) || e) })),
   ]);
+  const session = await probeSession().catch(() => ({ reachable: false, reason: '探活异常' }));
   // 一句话告诉人现在到底能不能采
   let hint;
   if (!attach.alive) {
     hint = '引擎没在跑：点上面的「启动引擎」。若原软件正在跑，会直接复用它。';
+  } else if (proxy && proxy.reachable) {
+    hint = attach.attached > 0
+      ? `抓包通道已就绪（18801）+ 已连上 ${attach.attached} 个小程序进程，可以直接采集。`
+      : '抓包通道已就绪（18801），等小程序产生请求 —— 在微信里打开商品页翻一下即可。';
   } else if (attach.attached > 0) {
     hint = `已连上 ${attach.attached} 个小程序进程（上下文 ${attach.contexts} 个），可以直接采集。`;
   } else {
     hint = '引擎在跑，但还没连上小程序 —— 请先在微信里打开「微信小店」或任意商品详情页，停 3~5 秒再点采集。';
   }
   if (attach.alive && attach.refused > 0) hint += ` 有 ${attach.refused} 个进程被拒绝注入。`;
+  if (proxy && !proxy.reachable) hint += ' 抓包通道（18801）没起来，采集会退回到页面读取。';
   return {
     ok: true,
     engine: {
@@ -189,6 +278,7 @@ async function actionStatus() {
       hint,
       logs: engine.recentLogs(40),
     },
+    proxy,
     wechat: wx,
     store: store.stats(),
     dataDir: store.DATA_DIR,
@@ -212,14 +302,40 @@ async function actionStartEngine() {
 async function actionCollectKeyword(body) {
   const kw = String(body.kw || body.keyword || '').trim();
   if (!kw) return { ok: false, error: '缺少关键词' };
+  await proxysvc.beginCapture();
   const res = await engine.collectKeyword(Object.assign({ kw }, body));
   const found = digProducts(res.json);
   let saved = ingest(found, 'keyword:' + kw);
+  let cdpInfo = null;
+  let proxyInfo = null;
+  if (!saved.length) {
+    const fb = await proxyFallback('keyword:' + kw);
+    saved = fb.saved;
+    proxyInfo = fb.info;
+  }
+  if (!saved.length) {
+    // 引擎采不到：滚动其实做了，是它绑错了重建后的 context → 自己按当前页面提取。
+    // 走与店铺路径同一个兜底（带 attached 前置判据，避免白等 30s）。
+    const fb = await cdpFallback('keyword:' + kw);
+    saved = fb.saved;
+    cdpInfo = fb.info;
+  }
   if (!saved.length) {
     const page = await readCurrentPage();
     if (page.ok) saved = ingest([page.raw], 'keyword:' + kw);
   }
-  return { ok: true, keyword: kw, engine: res.json || res.text, saved };
+  // 一条都没采到 + 引擎没接上小程序 → 一定是"商品卡还没打开"。
+  // 点卡这件事程序代不了（窗口坐标一直漂），所以直接把请求挂给人，界面会弹层 + 响铃 + 置前。
+  if (!saved.length) {
+    try {
+      const a = await engine.attachInfo();
+      if (!(a.attached > 0)) {
+        askHuman('请在微信里打开那张商品卡',
+          '在「新疆拍单号」对话里点开商品卡，等小程序页面出来，再点「我已打开」');
+      }
+    } catch (_) {}
+  }
+  return { ok: true, keyword: kw, engine: res.json || res.text, proxy: proxyInfo, cdp: cdpInfo, saved };
 }
 
 /**
@@ -238,14 +354,16 @@ function ingestFromEngineSummary(j, txtPath) {
       videos = extractVideoUrls(node).urls;
     } catch (_) {}
   }
+  // 单位统一为「元」：关键词路径的 sellingPrice 也是元（106.9 表示 ¥106.90）。
+  // 这里曾经乘 100 当成"分"，导致详情采集的价签比关键词采集大 100 倍。
   const yuan = (v) => {
     const n = Number(String(v == null ? '' : v).replace(/[^\d.]/g, ''));
-    return Number.isFinite(n) ? Math.round(n * 100) : 0;
+    return Number.isFinite(n) ? n : null;
   };
   const rec = {
     productId: String(j.id || j.productId),
     title: j.title || '',
-    shop: j.shopName || '',
+    shop: j.shopName || j.shop || '',
     shopId: '',
     appid: j.appid || '',
     price: yuan(j.sellingPrice),
@@ -298,18 +416,117 @@ async function actionCollectProduct(body) {
   return { ok: true, engine: res.json || res.text, txtPath, saved };
 }
 
+/**
+ * ★ 店铺路径的 CDP 兜底（2026-10-22 补）
+ * 背景与关键词路径同一个病：引擎在「跳搜索页/进店铺页」之后，小程序 context 会重建
+ * （旧 ctx 消失、新 ctx 承载数据），引擎仍绑旧 ctx → 滚动照做、数据恒为 0。
+ * 关键词路径此前已加兜底，店铺路径漏了 —— 而「整店采集」正是主人主用的那一个。
+ * 这里同样不缓存 ctx id：每次调用让 lib/cdp.js 重新探测。
+ */
+/**
+ * ★ 抓包侧兜底（2026-10-22 新增，优先级高于 CDP）
+ * 数据来源是 proxy-service（SunnyNet）拦截 WeChatAppEx.exe 得到的 HTTPS 响应，
+ * 也就是微信小店自己的接口原文（/api/products、saleAttrs、minPrice_yuan、totalSold…）。
+ * 这条路不依赖 DOM、不依赖 context 绑定，是小程序采集最稳的一层。
+ * 只有 Sunny 侧一条都没有时，才退回 CDP 读当前页面。
+ */
+async function proxyFallback(tag) {
+  const st = await proxysvc.status();
+  if (!st.reachable) {
+    return { saved: [], info: { ok: false, skipped: 'proxy-service 未就绪（18801 无响应）' } };
+  }
+  const r = await proxysvc.productsAll();
+  if (!r.ok) return { saved: [], info: { ok: false, error: r.error } };
+  let saved = [];
+  if (r.list && r.list.length) {
+    const dug = digProducts(r.list);
+    const useList = dug.length ? dug : r.list;
+    saved = ingest(useList, 'proxy:' + tag);
+    console.log(`  [proxy] ${tag} link=${r.link} shop=${r.shop} 入库=${saved.length}`);
+  }
+  return { saved, info: { ok: true, total: r.total, link: r.link, shop: r.shop, capture: st.capture } };
+}
+
+async function cdpFallback(tag) {
+  // ① 前置判据：小程序根本没连上调试口时，CDP 也一样读不到东西，
+  //    而工具要等满 30s 超时才肯收工 —— 白让主人多等半分钟。
+  //    实测：引擎回 appservice-not-found 时 attached=0；引擎绑错 ctx 时 attached>0。
+  //    所以 attached 就是「该不该走 CDP」的分水岭。
+  try {
+    const a = await engine.attachInfo();
+    if (!(a && a.attached > 0)) {
+      return { saved: [], info: { ok: false, skipped: '小程序未连入调试口（attached=0），跳过 CDP' }, noAttach: true };
+    }
+  } catch (_) { /* 判不了就照走，不因探测失败放弃兜底 */ }
+
+  // ② 超时给 35s：工具有数据时只要 78–137ms，但「确实没数据」时要等满它自己的 30s
+  //    才打印结论；给 15s 会被 execFile 提前杀掉、连结论都拿不到（实测过）。
+  const cd = await cdp.extract({ timeout: 35000 });
+  const info = {
+    ok: cd.ok, ctx: cd.ctx, ms: cd.ms, cards: cd.cards,
+    coverage: cd.coverage, timeout: cd.timeout, error: cd.error,
+  };
+  let saved = [];
+  if (cd.ok && cd.products.length) {
+    saved = ingestFromCdp(cd.products, 'cdp:' + tag);
+    console.log(`  [cdp] ${tag} ctx=${cd.ctx} 卡片=${cd.cards} 入库=${saved.length} 用时=${cd.ms}ms`);
+  }
+  if (!saved.length) {
+    const page = await readCurrentPage();
+    if (page.ok) saved = ingest([page.raw], tag);
+  }
+  return { saved, info };
+}
+
 async function actionCollectShop(body) {
+  await proxysvc.beginCapture();
   const res = await engine.collectShop(body || {});
   const found = digProducts(res.json);
-  const saved = ingest(found, 'shop');
-  return { ok: true, engine: res.json || res.text, saved };
+  let saved = ingest(found, 'shop');
+  let cdpInfo = null;
+  let proxyInfo = null;
+  if (!saved.length) {
+    const fb = await proxyFallback('shop');
+    saved = fb.saved;
+    proxyInfo = fb.info;
+  }
+  if (!saved.length) {
+    const fb = await cdpFallback('shop');
+    saved = fb.saved;
+    cdpInfo = fb.info;
+  }
+  if (!saved.length) {
+    try {
+      const a = await engine.attachInfo();
+      if (!(a.attached > 0)) {
+        askHuman('请在微信里打开那张商品卡',
+          '在「新疆拍单号」对话里点开商品卡，等小程序页面出来，再点「我已打开」');
+      }
+    } catch (_) {}
+  }
+  return { ok: true, engine: res.json || res.text, proxy: proxyInfo, cdp: cdpInfo, saved };
 }
 
 async function actionCollectShopsBatch(body) {
+  await proxysvc.beginCapture();
   const res = await engine.collectShopsBatch(body || {});
   const found = digProducts(res.json);
-  const saved = ingest(found, 'shops');
-  return { ok: true, engine: res.json || res.text, saved };
+  let saved = ingest(found, 'shops');
+  let cdpInfo = null;
+  let proxyInfo = null;
+  // 批量兜底只能救「最后停在的那一页」—— CDP 读的是当前页面，救不回沿途每一家。
+  // 所以这里只在整批一条都没有时才兜，且汇报里明确标出这一段是补采的。
+  if (!saved.length) {
+    const fb = await proxyFallback('shops');
+    saved = fb.saved;
+    proxyInfo = fb.info;
+  }
+  if (!saved.length) {
+    const fb = await cdpFallback('shops');
+    saved = fb.saved;
+    cdpInfo = fb.info;
+  }
+  return { ok: true, engine: res.json || res.text, proxy: proxyInfo, cdp: cdpInfo, saved };
 }
 
 async function actionReadPage() {
@@ -334,6 +551,20 @@ route('GET', '/api/engine/logs', async (req, m, url) => {
   return { ok: true, logs: engine.recentLogs(n) };
 });
 route('GET', '/api/wechat', async () => ({ ok: true, wechat: detect() }));
+
+// 抓包引擎（proxy-service / SunnyNet）直连口
+route('GET', '/api/proxy/status', async () => ({ ok: true, proxy: await proxysvc.status() }));
+route('POST', '/api/proxy/start', async () => ({ ok: true, proxy: await proxysvc.start() }));
+route('GET', '/api/proxy/products', async () => {
+  const a = await proxysvc.productsAll();
+  return { ok: a.ok, total: a.total, link: a.link, shop: a.shop, error: a.error, items: (a.list || []).slice(0, 5) };
+});
+route('GET', '/api/proxy/source', async (req, m, url) => {
+  const name = url.searchParams.get('name');
+  if (!name) return { ok: true, proxy: await proxysvc.probe(1500) };
+  const r = await proxysvc.setSource(name);
+  return { ok: r.ok, switched: name, raw: r.json || r.text };
+});
 
 route('POST', '/api/collect/keyword', async (req, m, url, body) => actionCollectKeyword(body));
 route('POST', '/api/collect/product', async (req, m, url, body) => actionCollectProduct(body));
@@ -386,6 +617,67 @@ route('POST', '/api/export/json', async (req, m, url, body) => {
   const r = store.exportJson(body || {});
   return Object.assign({ ok: true }, r);
 });
+
+/**
+ * 前端把表格内容直接交给后端落盘。
+ * 为什么需要它：pywebview(WebView2) 不处理 <a download> 的 Blob 下载，
+ * 前端点"导出"不会有任何反应（实测就是这个现象）。改由后端写文件、回传路径。
+ */
+route('POST', '/api/export/save', async (req, m, url, body) => {
+  const rawName = String((body && body.name) || '');
+  const text = String((body && body.text) || '');
+  if (!text) return { ok: false, error: '内容为空' };
+  const name = (rawName.replace(/[\\/:*?"<>|]/g, '_') || `export-${Date.now()}.txt`);
+  const dir = path.join(__dirname, 'data', 'exports');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, text, 'utf8');
+  return { ok: true, file, bytes: Buffer.byteLength(text, 'utf8') };
+});
+
+/* ---------------- 人工介入请求 ----------------
+ * 为什么有它：打开微信小店商品卡只能由人点（自动化点会被窗口漂移搞砸）。
+ * 程序需要人动手时，在这里挂一条请求；界面轮询到就弹层 + 响提示音，
+ * 人处理完点"我已打开"清掉。
+ */
+let HUMAN_REQ = null;
+
+/** 系统级提示音。页面里那段 WebAudio 要用户先点过页面才出声，
+ *  人是被叫去微信那边操作的 —— 那时候必须能听见，所以这里用 PC 喇叭直接响。
+ *  windowsHide 不能省：父进程是 pythonw（无控制台），不给这个标志会闪黑框。 */
+function beepPc(times) {
+  try {
+    const { spawn } = require('child_process');
+    const n = Math.max(1, Math.min(5, times || 2));
+    const one = '[console]::Beep(880,220);[console]::Beep(1180,180)';
+    const cmd = Array.from({ length: n }, () => one).join(';Start-Sleep -m 140;');
+    spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', cmd],
+      { windowsHide: true, stdio: 'ignore', detached: true }).unref();
+  } catch (_) {}
+}
+
+function askHuman(title, detail) {
+  HUMAN_REQ = {
+    id: Date.now(),
+    title: String(title || '需要你手动操作'),
+    detail: String(detail || ''),
+    at: new Date().toISOString(),
+  };
+  console.log('[人工] ' + HUMAN_REQ.title + (HUMAN_REQ.detail ? ' — ' + HUMAN_REQ.detail : ''));
+  try {
+    fs.appendFileSync(path.join(__dirname, 'logs', 'human-request.log'),
+      `[${HUMAN_REQ.at}] ${HUMAN_REQ.title}${HUMAN_REQ.detail ? ' — ' + HUMAN_REQ.detail : ''}\n`, 'utf8');
+  } catch (_) {}
+  beepPc(2);
+  return HUMAN_REQ;
+}
+
+route('POST', '/api/need-human', async (req, m, url, body) => {
+  const r = askHuman((body && body.title), (body && body.detail));
+  return { ok: true, request: r };
+});
+route('GET', '/api/need-human', async () => ({ ok: true, request: HUMAN_REQ }));
+route('POST', '/api/need-human/clear', async () => { HUMAN_REQ = null; return { ok: true }; });
 
 route('GET', '/api/settings', async () => ({ ok: true, settings: store.readSettings() }));
 route('POST', '/api/settings', async (req, m, url, body) => ({ ok: true, settings: store.writeSettings(body || {}) }));
@@ -440,9 +732,35 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, async () => {
   console.log(`[服务] http://${HOST}:${PORT}  数据目录 ${store.DATA_DIR}`);
-  // 引擎需要 PROXY_BASE(18801) 存在，否则不会 attach —— 起一个最小兼容服务
-  await proxy18801.start();
-  if (store.readSettings().autoStartEngine) {
+
+  /* ★ 2026-10-22 审计后改为「默认不自动起任何会碰微信的东西」。
+   *
+   * proxy-service.exe = SunnyNet 中间人代理：
+   *   ① 要在系统信任区装根证书才能解 HTTPS —— 2026-10-22 实测它接管后
+   *      微信小程序整体 TLS 校验失败、商品卡点不开，必须删证书+重启微信才恢复；
+   *   ② 本机系统代理是 Clash 127.0.0.1:7890，实测它抓到的 URL 被改写成
+   *      https://127.0.0.1:7890/... ，解析器按域名匹配，永远匹配不上 → 0 条入库。
+   * 所以它不能默认起，只能在人明确知道代价时手动开（POST /api/proxy/start）。
+   *
+   * driver（frida 注入 WeChatAppEx）同理：注入会短暂影响微信进程，
+   * 一律由人点「启动引擎」触发，不在服务启动时偷偷做。
+   */
+  const st = store.readSettings();
+  console.log('[策略] 自动启动 proxy-service = ' + (st.autoStartProxy === true ? '开' : '关（默认）')
+    + ' ｜ 自动启动引擎 = ' + (st.autoStartEngine === true ? '开' : '关（默认）'));
+
+  if (st.autoStartProxy === true) {
+    console.log('[代理] 启动 proxy-service（18801）…');
+    const pr = await proxysvc.start();
+    console.log('[代理] ' + (pr.ok ? (pr.adopted ? '已复用现有实例' : '已就绪 pid=' + pr.pid)
+      : '启动失败: ' + pr.error));
+    if (pr.ok) {
+      const b = await proxysvc.beginCapture();
+      console.log('[代理] 开始抓取 ' + (b.ok ? 'ok' : '失败:' + b.error));
+    }
+  }
+
+  if (st.autoStartEngine === true) {
     console.log('[引擎] 自动启动中…');
     const r = await actionStartEngine();
     console.log('[引擎] ' + (r.ok ? '已就绪 pid=' + r.pid : '启动失败: ' + r.error));

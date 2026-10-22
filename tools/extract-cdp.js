@@ -76,7 +76,7 @@ const EXTRACT_SRC = `
   for (const c of cards) {
     const p = {};
 
-    p.title = one(c, '[class*="product-item__title"]') || null;
+    p.title = one(c, '[class*="product-item__title"]') || one(c, '[class*="title"]') || null;
     const priceTxt = one(c, '[class*="price-value_std"]') || one(c, '[class*="price"]');
     const pm = (priceTxt || '').match(/(\\d+(?:\\.\\d+)?)/);
     p.price_text = priceTxt || null;
@@ -96,9 +96,57 @@ const EXTRACT_SRC = `
     }
 
     const full = txt(c);
+    // 标题兜底：本小程序把标题放在原生层，DOM 里没有 product-item__title。
+    // 从整卡文本里按「一段中文/字母 … ￥价格」反推（实测店铺推荐区就是这个格式）。
+    if (!p.title) {
+      const tm = full.match(/([\u4e00-\u9fa5A-Za-z][^\s\u00a5\uffe5]{5,60}?)\s*[\u00a5\uffe5]\s*(\d+(?:\.\d+)?)/);
+      if (tm) {
+        p.title = tm[1].trim();
+        if (p.price_value == null) { p.price_value = Number(tm[2]); p.price_text = '¥' + tm[2]; }
+        p.title_evidence = 'text-regex';
+      }
+    }
     // 店铺名：从"已售 N"之后取（实测格式：… 已售 508 京选创意灯具省钱超市）
     const mShop = full.match(/已售\\s?[\\d.]+\\s*万?\\s+([^\\s]{2,24})$/) || full.match(/([\\u4e00-\\u9fa5A-Za-z0-9·]{2,24}(?:店|超市|百货|旗舰店|甄选|专营店|商行|铺子|官方店))/);
     p.shop_name = mShop ? mShop[1] : null;
+
+    // 标题/店铺兜底：本小程序把商品字段放在小程序组件实例的 data 上，
+    // DOM 里没有 product-item__title。实测字段名：productTitle / title / shopName。
+    if (!p.title || !p.shop_name) {
+      // 实测：productTitle / shopName 就在 __wxElement.__templateInstance.data（或 __wxElement.data）
+      // 这一层上，不需要深递归 —— 深递归会因组件实例互相引用成环而 30s 超时（已踩过）。
+      const vals = {};
+      const scan = [c, ...document.querySelectorAll('*')].slice(0, 600);
+      for (const e of scan) {
+        if (!e) continue;
+        let el = null;
+        try { el = e.__wxElement; } catch (_) {}
+        if (!el) continue;
+        let o = null;
+        try { o = (el.__templateInstance && el.__templateInstance.data) || el.data; } catch (_) {}
+        if (!o) continue;
+        let n = 0;
+        for (const k in o) {
+          if (++n > 200) break;
+          let v; try { v = o[k]; } catch (_) { continue; }
+          if (typeof v !== 'string') continue;
+          if (!vals.title && (k === 'productTitle' || k === 'goodsTitle' || k === 'spuTitle') && v.length > 3) vals.title = v;
+          if (!vals.shop && (k === 'shopName' || k === 'shopTitle' || k === 'storeName') && v.length > 1) vals.shop = v;
+        }
+        if (vals.title && vals.shop) break;
+      }
+      // 实测：详情页的 productTitle 挂在页面级组件实例上，不在卡片子树里，
+      // 所以扫描范围要覆盖整个文档（限 400 个元素，避免大页面拖慢）。
+      const roots2 = [];
+      const scan = [c, ...document.querySelectorAll('*')].slice(0, 500);
+      for (const e of scan) {
+        if (!e) continue;
+        try { if (e.__wxElement) roots2.push(e.__wxElement); } catch (_) {}
+      }
+      for (const r of roots2) { visit(r, 0); if (vals.title && vals.shop) break; }
+      if (!p.title && vals.title) { p.title = vals.title; p.title_evidence = 'js:productTitle'; }
+      if (!p.shop_name && vals.shop) { p.shop_name = vals.shop; p.shop_evidence = 'js:shopName'; }
+    }
 
     // 图片：wx-image 的 src
     const imgs = [...c.querySelectorAll('wx-image,img')].map(i => i.getAttribute('src') || i.src || '');
@@ -163,6 +211,9 @@ const EXTRACT_SRC = `
     p.product_url = (c.querySelector('a[href]') || {}).href || null;
     p.appid = (location.href.match(/servicewechat\\.com\\/(wx[0-9a-f]{16})/) || [])[1] || null;
     p.raw_text = full.slice(0, 200);
+
+    // 有效性闸门：标题与价格全空的条目没有入库价值（实测店铺页整段文本会被误当卡片）
+    if (!p.title && p.price_value == null) continue;
 
     const key = p.product_id || (p.title + '|' + p.price_value);
     if (seen.has(key)) continue;
@@ -320,10 +371,15 @@ const PROBE_DATA_SRC = `
     ctx = probe.length ? probe[0].ctx : 1;
   }
 
+  const evalSrc = argVal('eval', null);
   const mode = process.argv.includes('--dump') ? 'dump'
              : process.argv.includes('--probe-data') ? 'probe-data'
+             : (evalSrc && evalSrc !== true) ? 'eval'
              : 'extract';
-  const expr = mode === 'dump' ? DUMP_SRC : (mode === 'probe-data' ? PROBE_DATA_SRC : EXTRACT_SRC);
+  const expr = mode === 'dump' ? DUMP_SRC
+             : mode === 'probe-data' ? PROBE_DATA_SRC
+             : mode === 'eval' ? String(evalSrc)
+             : EXTRACT_SRC;
   const t0 = Date.now();
   const val = await evIn(ctx, expr, 30000);
   const ms = Date.now() - t0;

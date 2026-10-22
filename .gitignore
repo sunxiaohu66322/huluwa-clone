@@ -23,3 +23,10 @@ Thumbs.db
 desktop.ini
 
 data/webview/
+
+# ===== 本地备份与导出产物（每次导出都会新增，不入库）=====
+_backup/
+*.bak-*
+data/exports/*.csv
+data/exports/*.xlsx
+data/keyword/

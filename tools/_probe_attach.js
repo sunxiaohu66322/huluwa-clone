@@ -1,39 +1,48 @@
-// 用葫芦娃自己那份 frida 去 attach 当前所有 WeChatAppEx，逐条打印结果
-const frida = require('frida');
-
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+// 只读诊断：复刻 win32.ts 的选进程逻辑，并对选中的 pid 单独试 attach
+const path = require('path');
+const frida = require(path.join(process.env.APPDATA, 'huluwa', 'driver-runtime', 'node_modules', 'frida'));
 
 (async () => {
-  const list = await frida.enumerateProcesses();
-  const targets = list.filter(p => /WeChatAppEx/i.test(p.name));
-  console.log('WeChatAppEx 进程数 =', targets.length);
-  let ok = 0, refused = 0, other = 0;
-  for (const t of targets.slice(0, 6)) {
-    let session = null;
+  const dev = await frida.getLocalDevice();
+  const procs = await dev.enumerateProcesses({ scope: frida.Scope.Metadata });
+  const w = procs.filter(p => p.name === 'WeChatAppEx.exe');
+  console.log('WeChatAppEx count =', w.length);
+
+  const rows = w.map(p => ({
+    pid: p.pid,
+    ppid: p.parameters.ppid,
+    path: (p.parameters.path || '').slice(-100),
+    hasArgv: Array.isArray(p.parameters.argv) ? p.parameters.argv.length : -1
+  }));
+  for (const r of rows) console.log('  pid', r.pid, 'ppid', r.ppid, 'argc', r.hasArgv, r.path);
+
+  // 与上游一致：取出现次数最多的 ppid
+  const counts = {};
+  for (const r of rows) counts[String(r.ppid)] = (counts[String(r.ppid)] || 0) + 1;
+  console.log('ppid counts =', JSON.stringify(counts));
+  let best = null, bestN = -1;
+  for (const k in counts) if (counts[k] > bestN) { bestN = counts[k]; best = k; }
+  console.log('CHOSEN ppid =', best, '(x' + bestN + ')');
+
+  const target = procs.find(p => p.pid === Number(best));
+  if (!target) { console.log('TARGET NOT FOUND among', procs.length, 'procs'); return; }
+  const argv = Array.isArray(target.parameters.argv) ? target.parameters.argv : [];
+  console.log('TARGET name =', target.name, 'pid =', target.pid);
+  console.log('TARGET path =', target.parameters.path);
+  console.log('TARGET argv =', argv.join(' ').slice(0, 400));
+  const matchPath = argv.find(e => String(e).startsWith('--flue-runtime-dir')) || target.parameters.path;
+  const nums = matchPath ? String(matchPath).match(/\d+/g) : null;
+  console.log('VERSION matched =', nums ? nums[nums.length - 1] : '(none)');
+
+  for (const tryPid of [Number(best), w.length ? w[0].pid : null]) {
+    if (!tryPid) continue;
     try {
-      session = await Promise.race([
-        frida.attach(t.pid),
-        sleep(8000).then(() => { throw new Error('timeout'); })
-      ]);
-      ok++;
-      console.log(`[OK    ] pid=${t.pid} 已 attach，尝试跑一行脚本…`);
-      try {
-        const s = await session.createScript('send({p: Process.arch});');
-        s.on('message', m => console.log('         agent 回传:', JSON.stringify(m.payload)));
-        await s.load();
-        await sleep(1200);
-      } catch (e) { console.log('         脚本执行失败:', e.message); }
+      const s = await dev.attach(tryPid);
+      console.log('ATTACH OK pid=' + tryPid + ' session=' + s.pid);
+      await s.detach();
+      console.log('DETACHED pid=' + tryPid);
     } catch (e) {
-      const msg = (e && e.message) || String(e);
-      if (/refused/i.test(msg)) { refused++; console.log(`[拒绝  ] pid=${t.pid}  ${msg}`); }
-      else { other++; console.log(`[失败  ] pid=${t.pid}  ${msg}`); }
-    } finally {
-      if (session) {
-        try { await session.detach(); } catch (err) {}
-      }
+      console.log('ATTACH FAIL pid=' + tryPid + ' :: ' + e.message);
     }
-    await sleep(300);
   }
-  console.log(`\n小结：成功 ${ok} / 拒绝 ${refused} / 其它失败 ${other}（共试 ${Math.min(6, targets.length)} 个）`);
-  process.exit(0);
-})().catch(e => { console.error('FATAL', e); process.exit(1); });
+})().catch(e => { console.log('FATAL:', e && e.message); process.exit(1); });

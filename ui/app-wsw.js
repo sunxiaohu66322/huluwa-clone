@@ -107,13 +107,25 @@ async function checkConn() {
   WS.state.status = s;
   const e = s.engine || {};
   const a = e.attach || {};
+  const ss = s.session || {};
   const att = a.attached || 0;
   const running = !!e.running || !!e.adopted;
 
-  let text = '未连接', color = '#e03131';
-  if (att > 0) { text = `已连接 ${att} 个`; color = '#2b8a3e'; }
-  else if (running) { text = '引擎在跑 · 未接上'; color = '#e8590c'; }
-  else { text = '引擎未启动'; color = '#e03131'; }
+  // ★ 分三层，不许再用 attached 一个字段代表"已连接"
+  //   L1 引擎在跑  L2 已注入(frida)  L3 页面会话可操作
+  //   实测铁证：/drive/status 说 attached=1 的同时，
+  //             /collect/keyword 回 "appservice-not-found (小程序是否已连入调试?)"
+  let text = '未连接', color = '#e03131', level = 'down';
+  if (!running) {
+    text = '引擎未启动'; color = '#e03131'; level = 'engine-down';
+  } else if (ss.reachable) {
+    text = '已就绪 · ' + (ss.route || '小程序页面'); color = '#2b8a3e'; level = 'ready';
+  } else if (att > 0) {
+    text = '已注入 · 小程序未连入'; color = '#e8590c'; level = 'attached-only';
+  } else {
+    text = '引擎在跑 · 未注入'; color = '#e8590c'; level = 'no-attach';
+  }
+  WS.state.connLevel = level;
 
   if ($('connText')) { $('connText').textContent = text; $('connText').style.color = color; }
   if ($('connHint')) $('connHint').textContent = e.hint || '';
@@ -124,9 +136,9 @@ async function checkConn() {
   }
   // 注意：connText / connHint 原本就在 #statusbar 内部，
   // 所以绝不能覆盖 statusbar 的 innerHTML（会把它们删掉）。
-  const st = $('statusbar');
+    const st = $('statusbar');
   if (st) {
-    st.classList.toggle('ok', att > 0);
+    st.classList.toggle('ok', level === 'ready');
     let extra = $('__wswExtra');
     if (!extra) {
       extra = document.createElement('span');
@@ -134,7 +146,10 @@ async function checkConn() {
       extra.style.cssText = 'color:#868e96;font-size:11.5px;margin-left:8px';
       st.appendChild(extra);
     }
-    extra.textContent = `· 端口 ${fmtPorts(e.ports)} · 上下文 ${a.contexts || 0}`
+    extra.textContent = `· 端口 ${fmtPorts(e.ports)}`
+      + ` · 注入 ${att}`
+      + ` · 上下文 ${a.contexts || 0}`
+      + ` · 会话 ${ss.reachable ? '可用' : '不可用'}`
       + ` · 商品库 ${(s.store && (s.store.total || s.store.products || 0)) || 0} 件`
       + ` · ${new Date().toTimeString().slice(0, 8)}`;
   }
@@ -146,7 +161,9 @@ function money(v) {
   if (v == null || v === '') return '';
   const n = Number(v);
   if (!Number.isFinite(n)) return String(v);
-  return n > 10000 ? '¥' + (n / 100).toFixed(0) : '¥' + (n / 100).toFixed(2).replace(/\.00$/, '');
+  // 我们的库 price/priceMax 存的是「元」（葫芦娃的 /collect 返回 sellingPrice=106.9）。
+  // 原版界面按「分」处理（除以 100），照搬会把 ¥106.90 显示成 ¥1.07 —— 已改。
+  return '¥' + n.toFixed(2).replace(/\.00$/, '');
 }
 function pd(img) { return img || ''; }
 
@@ -210,7 +227,7 @@ function kwFilter(list) {
     const lo = num($('fPriceMin') && $('fPriceMin').value);
     const hi = num($('fPriceMax') && $('fPriceMax').value);
     out = out.filter((o) => {
-      const p = Number(o.price || 0) / 100;
+      const p = Number(o.price || 0);   // 库里就是元，不再 ÷100
       if (lo != null && p < lo) return false;
       if (hi != null && hi > 0 && p > hi) return false;
       return true;
@@ -501,13 +518,36 @@ function download(name, text, mime) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+
+/**
+ * 导出优先走"后端落盘"。
+ * pywebview(WebView2) 不会处理 <a download> 的 Blob 下载 —— 点了完全没有反应，
+ * 这就是"导出失败"的真实原因。后端写文件 + 回传路径才是可靠的那条路；
+ * 只有在普通浏览器里打开、后端不可用时才退回 Blob 下载。
+ */
+async function saveToDisk(name, text) {
+  const body = '\ufeff' + text;   // Excel 直接双击打开中文不乱码
+  try {
+    const r = await api('/api/export/save', {
+      method: 'POST',
+      body: JSON.stringify({ name, text: body }),
+    });
+    if (!r || !r.ok) throw new Error((r && r.error) || '后端未返回路径');
+    toast(`已保存 ${r.bytes} 字节 → ${r.file}`);
+    return r.file;
+  } catch (e) {
+    download(name, text);
+    toast('后端不可用，已改走浏览器下载：' + name, 'warn');
+    return null;
+  }
+}
 function toCsv(rows, cols) {
   const esc = (v) => {
     const s = v == null ? '' : String(v);
     return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   return [cols.map((c) => esc(c.t)).join(',')]
-    .concat(rows.map((o) => cols.map((c) => esc(c.f(o))).join(','))).join('\r\n');
+    .concat(rows.map((o, i) => cols.map((c) => esc(c.f(o, i))).join(','))).join('\r\n');
 }
 const KW_COLS = [
   { t: '序号', f: (o, i) => i + 1 }, { t: '商品ID', f: (o) => o.productId },
@@ -526,17 +566,19 @@ const SHOP_COLS = [
 
 function ts() { return new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14); }
 
-function saveText(page) {
+async function saveText(page) {
   const rows = page === 'shop' ? WS.state.shop : kwFilter(WS.state.kw);
   if (!rows.length) return toast('没有可保存的数据', 'warn');
-  download(`微上微_${page}_${ts()}.txt`, rows.map((o) => `${o.productId}\t${o.title}`).join('\r\n'));
-  toast('已保存 TXT');
+  pageLog(page === 'shop' ? 'shopLog' : 'kwLog', `导出 TXT：${rows.length} 行…`);
+  const file = await saveToDisk(`微上微_${page}_${ts()}.txt`, rows.map((o) => `${o.productId}\t${o.title}`).join('\r\n'));
+  pageLog(page === 'shop' ? 'shopLog' : 'kwLog', file ? `已保存 → ${file}` : '后端不可用，已走浏览器下载', file ? 'ok' : 'warn');
 }
-function saveCsv(page) {
+async function saveCsv(page) {
   const rows = page === 'shop' ? WS.state.shop : kwFilter(WS.state.kw);
   if (!rows.length) return toast('没有可保存的数据', 'warn');
-  download(`微上微_${page}_${ts()}.csv`, toCsv(rows, KW_COLS), 'text/csv;charset=utf-8');
-  toast('已保存 CSV');
+  pageLog(page === 'shop' ? 'shopLog' : 'kwLog', `导出 CSV：${rows.length} 行…`);
+  const file = await saveToDisk(`微上微_${page}_${ts()}.csv`, toCsv(rows, KW_COLS));
+  pageLog(page === 'shop' ? 'shopLog' : 'kwLog', file ? `已保存 → ${file}` : '后端不可用，已走浏览器下载', file ? 'ok' : 'warn');
 }
 function saveShopText() { saveText('shop'); }
 function saveShopCsv() { saveCsv('shop'); }
@@ -626,6 +668,92 @@ window.electron = {
   close() { try { window.pywebview.api.win_close(); } catch (_) { window.close(); } },
 };
 
+/* ---------------- 人工介入提示（需要人点商品卡时用） ----------------
+ * 打开微信小店商品卡不由程序代点：窗口位置一直漂，坐标点法会落空。
+ * 程序需要人动手时，后端挂一条请求，这里轮询到就弹大提示 + 响提示音，
+ * 人点"我已打开"清掉。提示音用 WebAudio 现场合成，不依赖任何音频文件。
+ */
+let _humanSeen = null;
+let _beepTimer = null;
+
+function beep(times) {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = beep._ctx || (beep._ctx = new Ctx());
+    if (ctx.state === 'suspended') ctx.resume();
+    const n = times || 2;
+    for (let i = 0; i < n; i++) {
+      const t0 = ctx.currentTime + i * 0.34;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, t0);
+      osc.frequency.setValueAtTime(1180, t0 + 0.11);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.28, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0); osc.stop(t0 + 0.32);
+    }
+  } catch (_) {}
+}
+
+function hideHumanBar() {
+  const el = $('__humanBar');
+  if (el) el.remove();
+  clearInterval(_beepTimer);
+  _beepTimer = null;
+}
+
+function showHumanBar(req) {
+  if (!req) return hideHumanBar();
+  if ($('__humanBar')) return;   // 已在显示
+  const el = document.createElement('div');
+  el.id = '__humanBar';
+  el.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:100000;'
+    + 'min-width:420px;max-width:620px;padding:22px 26px;border-radius:14px;background:#fff;'
+    + 'border:3px solid #e8590c;box-shadow:0 18px 60px rgba(0,0,0,.45);font:15px "Microsoft YaHei";color:#212529';
+  el.innerHTML = ''
+    + '<div style="font-size:19px;font-weight:700;color:#e8590c;margin-bottom:10px">⏰ 需要你手动操作一下</div>'
+    + '<div style="font-size:16px;line-height:1.7;margin-bottom:14px"></div>'
+    + '<div style="display:flex;gap:10px;justify-content:flex-end">'
+    + '  <button id="__humanDone" style="padding:9px 20px;border:0;border-radius:8px;background:#2b8a3e;color:#fff;font:15px \'Microsoft YaHei\';cursor:pointer">我已经打开了</button>'
+    + '</div>'
+    + '<div style="margin-top:10px;font-size:12px;color:#868e96">这个框在你点按钮之前一直响，不会自己消失。</div>';
+  el.querySelectorAll('div')[1].textContent = (req.title || '') + (req.detail ? '　—　' + req.detail : '');
+  document.body.appendChild(el);
+  $('__humanDone').onclick = async () => {
+    hideHumanBar();
+    try { await api('/api/need-human/clear', { method: 'POST', body: '{}' }); } catch (_) {}
+    pageLog('kwLog', '人工介入已完成，继续采集', 'ok');
+  };
+  beep(3);
+  clearInterval(_beepTimer);
+  _beepTimer = setInterval(() => beep(2), 8000);   // 一直响到人处理
+}
+
+async function pollHumanRequest() {
+  try {
+    const r = await api('/api/need-human');
+    const req = r && r.request;
+    if (!req) { if (_humanSeen) { _humanSeen = null; hideHumanBar(); } return; }
+    if (_humanSeen !== req.id) {
+      _humanSeen = req.id;
+      showHumanBar(req);
+      pageLog('kwLog', `⏰ 需要人工：${req.title}`, 'warn');
+      try { window.pywebview.api.win_focus_self(); } catch (_) {}   // 把窗口提到最前
+    }
+  } catch (_) {}
+}
+
+/** 供后端/脚本主动请求人工介入（也可在控制台调用） */
+async function needHuman(title, detail) {
+  try { await api('/api/need-human', { method: 'POST', body: JSON.stringify({ title, detail }) }); } catch (_) {}
+  pollHumanRequest();
+}
+window.needHuman = needHuman;
+
 /* ---------------- 启动 ---------------- */
 async function refreshAll() {
   try { WS.state.kw = await loadProducts(2000); } catch (_) {}
@@ -647,6 +775,8 @@ async function wswBoot() {
     await refreshAll();
     window.__booted = 'data-done';
     setInterval(checkConn, 3000);
+    pollHumanRequest();
+    setInterval(pollHumanRequest, 2000);
     pageLog('kwLog', '界面已就绪（原版同构布局 · 适配层 app-wsw.js）');
     const first = document.querySelector('.tab');
     if (first && !document.querySelector('.tab.active')) first.click();
