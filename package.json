@@ -1,0 +1,15 @@
+{
+  "name": "weishangwei-collector",
+  "version": "1.0.0",
+  "private": true,
+  "description": "微上微采集助手 —— 微信小店商品/视频/规格采集（纯本地，无授权，无上报）",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js",
+    "test": "node test/test.js && node test/test_app.js"
+  },
+  "dependencies": {},
+  "engines": {
+    "node": ">=18"
+  }
+}

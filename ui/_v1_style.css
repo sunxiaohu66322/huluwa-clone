@@ -1,0 +1,319 @@
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html,body { height:100%; }
+body {
+  font-family:"宋体","Microsoft YaHei",Tahoma,sans-serif;
+  font-size:12px; color:#000; background:#f0f0f0;
+  display:flex; flex-direction:column; height:100vh; overflow:hidden;
+  -webkit-app-region:no-drag; user-select:none;
+}
+.log, .log *, td, textarea{user-select:text !important; -webkit-user-select:text !important}
+/* 顶部标题条(可拖动) */
+.titlebar{height:28px;background:#28527a;color:#fff;display:flex;align-items:center;
+  padding:0 10px;-webkit-app-region:drag;font-size:12px;flex-shrink:0}
+.titlebar .t{flex:1}
+.titlebar .btns{-webkit-app-region:no-drag;display:flex;gap:2px}
+.titlebar .btns button{width:34px;height:22px;border:none;background:transparent;color:#fff;cursor:pointer;font-size:13px}
+.titlebar .btns button:hover{background:rgba(255,255,255,.2)}
+.titlebar .btns .close:hover{background:#e81123}
+
+/* 状态提示条 */
+.statusbar{display:flex;align-items:center;gap:14px;padding:4px 10px;font-size:12px;
+  background:#fffbe6;border-bottom:1px solid #e0d090;flex-shrink:0}
+.statusbar.ok{background:#eaf7ea;border-bottom-color:#b5dab5}
+.statusbar .dot{width:9px;height:9px;border-radius:50%;background:#c0392b;display:inline-block;margin-right:5px}
+.statusbar.ok .dot{background:#2e9b4f}
+.statusbar .hint{color:#8a6d1b}
+.statusbar.ok .hint{color:#2e7d32}
+.statusbar .sp{flex:1}
+.statusbar a{color:#28527a;cursor:pointer;text-decoration:underline}
+
+/* 选项卡 */
+.tabs{display:flex;background:#e4e4e4;border-bottom:1px solid #a0a0a0;flex-shrink:0}
+.tabs .tab{padding:6px 16px;font-size:12px;cursor:pointer;border:1px solid transparent;border-bottom:none;
+  background:#dcdcdc;margin:3px 1px 0 3px;border-radius:3px 3px 0 0;color:#333}
+.tabs .tab:hover{background:#eee}
+.tabs .tab.active{background:#f0f0f0;border-color:#a0a0a0;color:#000;font-weight:bold;position:relative;top:1px}
+
+/* 主体：左右分栏 */
+.body{flex:1;display:flex;overflow:hidden}
+.page{flex:1;display:none;overflow:hidden}
+.page.active{display:flex}
+/* 更新记录页 */
+#page-log{display:none;flex-direction:column;overflow:hidden}
+#page-log.active{display:flex}
+.log-wrap{flex:1;overflow-y:auto;padding:22px 30px;background:#fff}
+.log-head{font-size:16px;font-weight:700;color:#33383f;margin-bottom:4px}
+.log-sub{font-size:12px;color:#9aa0a8;margin-bottom:18px}
+.ver-block{margin-bottom:26px}
+.ver-line{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.ver-no{font-size:15px;font-weight:700;color:#33383f}
+.ver-tag{font-size:11px;color:#fff;background:#d64545;border-radius:10px;padding:1px 9px}
+.ver-tag.blue{background:#3b82c4}
+.ver-tag.gray{background:#9aa0a8}
+.ver-date{margin-left:auto;font-size:12px;color:#9aa0a8}
+.ver-block ul{list-style:none;padding:0;margin:0}
+.ver-block li{position:relative;padding-left:22px;margin-bottom:7px;font-size:13px;color:#4a5058;line-height:1.5}
+.ver-block li:before{content:"✓";position:absolute;left:2px;top:0;color:#39a85b;font-weight:700}
+.left{flex:1;display:flex;flex-direction:column;overflow:hidden;border-right:1px solid #c0c0c0}
+.right{width:250px;flex-shrink:0;background:#f0f0f0;display:flex;flex-direction:column;overflow-y:auto;padding:6px}
+
+/* 表格 */
+.tablewrap{flex:1;overflow:auto;background:#fff;border:1px solid #b0b0b0;margin:6px}
+table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap;table-layout:fixed}
+th{background:#e8e8e8;border:1px solid #9a9a9a;padding:3px 6px;text-align:center;position:sticky;top:0;font-weight:normal;color:#000}
+th[data-sort]{cursor:pointer}
+th[data-sort]:hover{background:#d8d8d8}
+th.sortAsc::after{content:' \25B2';font-size:9px;color:#666}
+th.sortDesc::after{content:' \25BC';font-size:9px;color:#666}
+.col-rz{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;user-select:none;z-index:3}
+.col-rz:hover{background:#4a90d9}
+td{border:1px solid #bcbcbc;padding:2px 6px;overflow:hidden;text-overflow:ellipsis;text-align:center;color:#000}
+tr:nth-child(even) td{background:#fafafa}
+tr:hover td{background:#e9f2fb}
+td.title{color:#000}
+td.price{color:#000;text-align:right}
+td.num{text-align:right}
+td.id{color:#000}
+td.kw{color:#000}
+
+/* 日志 */
+.log{height:96px;overflow:auto;background:#fff;border:1px solid #b0b0b0;margin:0 6px 6px;padding:4px 6px;
+  font-family:Consolas,monospace;font-size:11px;line-height:1.6;color:#333}
+.log .ok{color:#2e7d32}.log .err{color:#c0392b}.log .info{color:#555}
+
+/* 右侧设置 */
+.group{border:1px solid #b8b8b8;border-radius:3px;margin-bottom:8px;padding:8px;background:#f6f6f6}
+.group > .legend{font-weight:bold;color:#333;margin:-16px 0 6px 4px;background:#f0f0f0;display:inline-block;padding:0 5px}
+.kwarea{width:100%;height:150px;border:1px solid #a0a0a0;font-family:"Microsoft YaHei";font-size:13px;padding:4px;resize:vertical;line-height:1.7}
+.row{display:flex;align-items:center;gap:5px;margin:6px 0;flex-wrap:wrap}
+.row label{display:flex;align-items:center;gap:4px;cursor:pointer}
+.row .fl{min-width:58px}
+.row input[type=number],.row input[type=text]{border:1px solid #a0a0a0;padding:2px 4px;width:64px;font-size:12px}
+.row select{border:1px solid #a0a0a0;padding:2px;font-size:12px}
+.mini{width:48px !important}
+/* 去掉数字框右侧上下小箭头：腾出空间显示完整数字（去箭头后 48px 就能显示 5~6 位），也更干净不换行 */
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+/* 勾选框/单选也用金色，去掉默认蓝，整体暖金一套 */
+input[type=checkbox],input[type=radio]{accent-color:#2b6cb0}
+
+.btn{background:linear-gradient(#fdfdfd,#e2e2e2);border:1px solid #8a8a8a;border-radius:3px;
+  padding:6px 10px;font-size:12px;cursor:pointer;color:#000}
+.btn:hover{background:linear-gradient(#fff,#eaeaea)}
+.btn:active{background:#dcdcdc}
+.btn:disabled{color:#999;cursor:default;background:#eee}
+.btn.primary{background:linear-gradient(#4a90d9,#2b6cb0);color:#fff;border-color:#2b6cb0;font-weight:bold}
+.btn.primary:hover{background:linear-gradient(#5a9fe0,#3273b8)}
+.btn.danger{background:linear-gradient(#e57373,#c0392b);color:#fff;border-color:#a93226}
+.btn2{display:flex;gap:6px}
+.btn2 .btn{flex:1}
+
+/* 底部条 */
+.bottombar{display:flex;align-items:center;gap:16px;padding:5px 10px;background:#eaeaea;border-top:1px solid #c0c0c0;flex-shrink:0;font-size:12px}
+.bottombar label{display:flex;align-items:center;gap:4px}
+.bottombar input[type=number]{width:48px;border:1px solid #a0a0a0;padding:2px}
+
+/* 详情弹窗 */
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;align-items:center;justify-content:center;z-index:50}
+.mask.show{display:flex}
+.dlg{background:#fff;border:none;border-radius:10px;width:520px;max-height:80vh;overflow:auto;padding:0;box-shadow:0 8px 32px rgba(0,0,0,.25)}
+.dlg-head{padding:16px 20px 12px;border-bottom:1px solid #eee;display:flex;align-items:flex-start;gap:14px}
+.dlg-head img{width:100px;height:100px;object-fit:cover;border-radius:8px;border:1px solid #eee;flex-shrink:0}
+.dlg-head .info{flex:1;min-width:0}
+.dlg-head h3{font-size:15px;margin:0 0 8px;color:#222;line-height:1.4;font-weight:600}
+.dlg-head .price-row{display:flex;gap:12px;align-items:baseline;margin-bottom:4px}
+.dlg-head .price-now{color:#e53935;font-size:18px;font-weight:700}
+.dlg-head .price-orig{color:#999;font-size:13px;text-decoration:line-through}
+.dlg-head .tag{display:inline-block;background:#fff3e0;color:#e65100;font-size:11px;padding:1px 6px;border-radius:3px;margin-left:4px}
+.dlg-body{padding:8px 20px 6px}
+.dlg .kv{display:flex;flex-direction:column;font-size:13px}
+.dlg .field{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed #eee}
+.dlg .field:last-child{border-bottom:none}
+.dlg .field .k{color:#888;width:64px;flex-shrink:0;font-size:12px}
+.dlg .field .v{flex:1;min-width:0;color:#333;word-break:break-all;user-select:text;-webkit-user-select:text}
+/* 图片链接这类长文本压成一行，避免弹窗被撑高；复制拿的是完整值 */
+.dlg .field .v.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}
+.dlg .field .cp{cursor:pointer;color:#4a90d9;font-size:12px;flex-shrink:0;padding:2px 9px;border:1px solid #cfe3f2;border-radius:4px;background:#f4faff;user-select:none}
+.dlg .field .cp:hover{background:#e8f2ff}
+.dlg-head h3,.dlg-head .price-now,.dlg-head .price-orig{user-select:text;-webkit-user-select:text}
+.dlg-foot{display:flex;gap:8px;padding:12px 20px;border-top:1px solid #eee;position:sticky;bottom:0;background:#fff}
+.dlg-foot .btn{flex:1}
+.dlg .x{position:absolute;right:12px;top:10px;cursor:pointer;color:#bbb;font-size:20px;line-height:1;z-index:1}
+.dlg .x:hover{color:#666}
+/* 行选中 + 右键菜单 */
+tr.sel td{background:#cce5ff !important}
+#ctxmenu{position:fixed;z-index:200;background:#fff;border:1px solid #b0b0b0;box-shadow:0 4px 16px rgba(0,0,0,.22);border-radius:4px;padding:4px 0;display:none;font-size:12px;min-width:120px;user-select:none}
+#ctxmenu div{padding:6px 16px;cursor:pointer;white-space:nowrap;color:#222}
+#ctxmenu div:hover{background:#e9f2fb}
+#ctxmenu .sep{height:1px;background:#eee;padding:0;margin:4px 0;cursor:default}
+/* ==================== 观感优化：只改视觉，不动布局与任何功能 ====================
+   放在最末尾，靠层叠顺序覆盖上面的旧值。要撤回只需删掉这一整段。 */
+
+/* 1) 字体：宋体在屏幕上字形干瘪，是"看着土"的首因；换系统界面字体 */
+body{
+  font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Segoe UI",Tahoma,sans-serif;
+  font-size:12.5px; color:#1f2328; background:#f4f5f7;
+}
+
+/* 2) 顶部条与状态条：配色收敛，去掉刺眼的明黄 */
+/* 顶栏保持整体蓝色(与选项卡/按钮统一)，只用金色标题字 + 一条细金边去呼应葫芦娃图标(深蓝配金，协调不突兀) */
+/* 顶栏用界面同款灰(#f0f0f0)，与面板融为一体；浅灰底上文字/按钮改深色 */
+.titlebar{background:#f0f0f0;height:40px;border-bottom:1px solid #cfcfcf}
+.titlebar .applogo{height:30px;width:30px;margin-right:8px;border-radius:5px;-webkit-app-region:no-drag;object-fit:contain}
+.speccombo{max-width:150px;font-size:12px;padding:1px 2px;border:1px solid #d0d5dd;border-radius:4px;background:#fff;color:#333}
+.titlebar .t{font-size:14px;font-weight:bold;letter-spacing:2px;color:#333}
+/* 顶栏授权/版本信息：到期时间 + 剩余天数 + 软件版本，右对齐贴近窗口按钮 */
+.titlebar .authbar{-webkit-app-region:no-drag;font-size:12px;color:#6a7178;margin-right:14px;white-space:nowrap;letter-spacing:.02em}
+.titlebar .authbar .exp{margin-right:12px}
+.titlebar .authbar .warn{color:#e81123;font-weight:bold}
+.titlebar .authbar .ver{color:#9aa2ab}
+.titlebar .btns button{color:#555}
+.titlebar .btns button:hover{background:rgba(0,0,0,.08)}
+.titlebar .btns .close:hover{background:#e81123;color:#fff}
+/* （原来给独立状态条写的米黄底已废弃——那个元素已合并进底部栏，配色统一在下面第 13 项） */
+.statusbar .hint{color:#8a7440}
+.statusbar.ok .hint{color:#37693f}
+.statusbar a{color:#28527a}
+
+/* 3) 选项卡：去掉描边感，用底部主色条表示选中 */
+.tabs{background:#eceef1;border-bottom:1px solid #d0d4d9}
+.tabs .tab{background:transparent;border:none;border-radius:0;margin:0;padding:7px 18px;color:#5b636d}
+.tabs .tab:hover{background:#e2e6ea;color:#1f2328}
+.tabs .tab.active{background:#f4f5f7;color:#1f2328;font-weight:600;top:0;
+  box-shadow:inset 0 -2px 0 #28527a}
+
+/* 4) 表格：重边框改浅横线 + 极淡斑马纹；竖线几乎隐去 */
+.tablewrap{border:1px solid #d7dbe0;background:#fff}
+th{
+  background:#eef1f5; color:#3a424c; font-weight:600;
+  border:none; border-bottom:1px solid #c9cfd6; border-right:1px solid #e6e9ed;
+  padding:6px 8px;
+}
+th[data-sort]:hover{background:#e3e8ee}
+td{border:none;border-bottom:1px solid #edeff2;border-right:1px solid #f4f5f7;padding:5px 8px;color:#252b33}
+tbody tr:nth-child(even){background:#fafbfc}
+tbody tr:hover{background:#eff5fc}
+
+/* 5) 数字列右对齐 + 等宽数字，价格/库存/销量一眼对齐 */
+td.price,td.num{text-align:right;font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+
+/* 6) 右侧面板：分组更清楚，去掉拥挤感 */
+.right{background:#f4f5f7;padding:8px;width:258px}
+.legend{color:#5b636d;font-weight:600;letter-spacing:.02em}
+
+/* 7) 按钮：保持朴素，但把悬停/按下反馈做清楚 */
+.btn{border:1px solid #c3c9d0;background:#fbfcfd;color:#1f2328;border-radius:3px;padding:5px 10px;transition:background .12s}
+.btn:hover:not(:disabled){background:#f0f3f6;border-color:#aeb6bf}
+.btn:active:not(:disabled){background:#e6eaef}
+.btn:disabled{color:#9aa1a9;background:#f2f3f5;border-color:#dcdfe3}
+.btn.primary{background:#28527a;border-color:#20456a;color:#fff}
+.btn.primary:hover:not(:disabled){background:#2f5f8c}
+.btn.primary:active:not(:disabled){background:#1f4568}
+.btn.danger{background:#fff;border-color:#d3a9a9;color:#a33a3a}
+.btn.danger:hover:not(:disabled){background:#fdf3f3}
+
+/* 8) 输入框：统一描边与聚焦反馈 */
+input[type=text],input[type=number],textarea,.kwarea{
+  border:1px solid #c3c9d0;border-radius:3px;background:#fff;color:#1f2328;padding:4px 6px;
+}
+input[type=text]:focus,input[type=number]:focus,textarea:focus,.kwarea:focus{
+  outline:none;border-color:#28527a;box-shadow:inset 0 0 0 1px rgba(40,82,122,.18);
+}
+
+/* 9) 日志区：等宽字体 + 行距，时间戳和数字看着整齐 */
+.log{
+  font-family:Consolas,"Cascadia Mono","Microsoft YaHei UI",monospace;
+  font-size:12px; line-height:1.65; background:#fcfcfd; color:#2b323b;
+}
+
+/* 10) 滚动条：细一点，不抢视线 */
+::-webkit-scrollbar{width:11px;height:11px}
+::-webkit-scrollbar-thumb{background:#c6ccd3;border-radius:6px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:#aab2bb;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* 11) 状态提示条挪到底部：顶部腾出来放 logo。
+   页面是纵向弹性布局，这里只用排序属性调位置，不动任何 HTML 结构。
+   顺手把它的分隔线从"下边框"改成"上边框"，贴在底部才顺眼。 */
+/* 状态条已与底部栏合并成同一个元素。配色刻意做安静：
+   去掉原来那块刺眼的米黄"警告底"，统一成中性浅灰，跟整体界面一个调子；
+   连接状态只靠左边那颗小圆点区分（红=未连 / 绿=已连），这是专业软件状态栏的常规做法。 */
+.bottombar.statusbar{
+  order:91; display:flex; align-items:center; gap:10px;
+  background:#f0f2f4; border-top:1px solid #dbdfe4; border-bottom:none; color:#5b636d;
+}
+.bottombar.statusbar.ok{background:#f0f2f4; border-top-color:#dbdfe4}
+.bottombar.statusbar #connText{color:#3a424c;font-weight:600}
+.bottombar.statusbar .hint{color:#858d96;font-size:11.5px}
+.bottombar.statusbar.ok .hint{color:#858d96}
+.bottombar.statusbar .dot{width:8px;height:8px;background:#cc5350;box-shadow:0 0 0 2px rgba(204,83,80,.15)}
+.bottombar.statusbar.ok .dot{background:#3f9c53;box-shadow:0 0 0 2px rgba(63,156,83,.16)}
+.bottombar.statusbar a{color:#28527a}
+.bottombar.statusbar a:hover{color:#1f4568}
+.bottombar.statusbar label{color:#5b636d}
+.bottombar.statusbar #countInfo{color:#3a424c}
+
+/* 12) 品牌区：贴在选项卡右侧，用竖线分隔 + 更浅的字重颜色，一眼看出不是标签、也点不动 */
+.tabs .brand{
+  margin-left:20px; padding-left:20px; display:flex; align-items:center; gap:7px;
+  flex-shrink:0; align-self:center; height:16px;
+  border-left:1px solid #d0d4d9; cursor:default; pointer-events:none;
+}
+.tabs .brand img{height:18px;width:auto;display:block}
+.tabs .brand .brandName{font-size:11.5px;font-weight:400;letter-spacing:.04em;color:#9aa2ab;white-space:nowrap}
+/* 当前用户微信版本号：显示在品牌区，便于区分/排查不同微信版本 */
+.tabs .brand .wxver{font-size:11.5px;color:#5a9a6a;white-space:nowrap;margin-left:10px;padding-left:10px;border-left:1px solid #d0d4d9}
+.tabs .brand .wxver:empty{display:none}
+.tabs .brand .authbar{font-size:11.5px;color:#6a7178;white-space:nowrap;margin-left:10px;padding-left:10px;border-left:1px solid #d0d4d9}
+.tabs .brand .authbar:empty{display:none}
+.tabs .brand .authbar .warn{color:#e81123;font-weight:600}
+/* 品牌区那个小 logo 与标题栏 logo 重复，隐藏掉，位置改显示软件版本 */
+.tabs .brand #brandLogo{display:none}
+.tabs .brand .brandName{color:#3d7ebf;font-weight:500}
+
+/* 13) 右侧面板放不下的根因是垂直空间不够（关键词页按钮特别多 + 底部多占了一行）。
+   两头一起省：把底部两条栏压矮，把右侧面板内部间距收紧，腾出约 30px。 */
+.statusbar{padding:2px 10px;line-height:1.5}
+.bottombar{padding:2px 10px;line-height:1.5}
+.right{padding:6px 8px 16px}
+.right .legend,.legend{margin:4px 0 3px}
+.right .btn{padding:4px 9px}
+.right label{line-height:1.45}
+.right input[type=text],.right input[type=number]{padding:3px 5px}
+.right .btn2{margin-bottom:4px}
+
+/* 找同行：长标题一行一条、只露开头，搜到哪条就亮哪条 */
+.peer-title-head{display:flex;align-items:baseline;gap:8px}
+.peer-title-head .legend{flex:1;margin:0}
+.peer-edit-link{font-weight:normal;color:#28527a;cursor:pointer;font-size:11px;flex-shrink:0}
+.peer-edit-link:hover{text-decoration:underline}
+.peer-title-box{height:220px;border:1px solid #c3c9d0;border-radius:3px;background:#fff;overflow:hidden;position:relative}
+.peer-title-box:focus{outline:none;border-color:#28527a;box-shadow:inset 0 0 0 1px rgba(40,82,122,.18)}
+.peer-title-list{height:100%;overflow:auto;font-size:12px;line-height:1.4}
+.peer-title-list .pt{display:flex;gap:6px;padding:3px 8px 3px 4px;white-space:nowrap;overflow:hidden;border-bottom:1px solid #f2f4f6}
+.peer-title-list .pt i{flex-shrink:0;color:#9aa2ab;font-style:normal;min-width:26px;text-align:right;font-variant-numeric:tabular-nums}
+.peer-title-list .pt b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:400;color:#252b33}
+.peer-title-list .pt.on{background:#d6ebff}
+.peer-title-list .pt.on i{color:#1a5fb4;font-weight:600}
+.peer-title-list .pt.on b{color:#143a66}
+.peer-title-list .ph{color:#9aa2ab;padding:14px 10px;line-height:1.7}
+#peerTitle.peer-title-ta{display:none;height:100%;width:100%;border:none;border-radius:0;resize:none;white-space:nowrap;overflow:auto;font-size:12px;line-height:1.5;padding:6px 8px}
+.peer-now{margin-top:6px;color:#1a5fb4;font-size:12px;flex-shrink:0}
+.peer-now .bar{display:block;height:3px;background:#e4e8ed;border-radius:2px;margin-top:5px;overflow:hidden}
+.peer-now .bar em{display:block;height:100%;background:#2b6cb0;width:0;border-radius:2px}
+
+/* 右侧：上面输入区撑满，下面按钮钉住；筛选收进弹窗，不再整页往下拉 */
+.page .right{overflow:hidden;padding-bottom:8px;min-height:0}
+.page .right .group.g-main{flex:1;min-height:0;display:flex;flex-direction:column;margin-bottom:6px}
+.page .right .group.g-main .kwarea{flex:1;height:auto !important;min-height:88px;resize:none}
+.page .right .group.g-ops{flex-shrink:0;margin-bottom:0}
+.page .right .group.g-ops .legend{display:none}
+.set-hint{color:#8a929a;font-size:11px;margin:3px 0 6px;line-height:1.45}
+.peer-title-box{height:auto;flex:1;min-height:88px}
+.setmask .dlg{width:400px;max-height:82vh;position:relative}
+.setmask .dlg-head{padding:12px 16px;align-items:center;position:relative;padding-right:36px}
+.setmask .dlg-head h3{margin:0;font-size:15px}
+.setmask .dlg-body{padding:8px 16px 14px}
+.setmask .dlg-foot{padding:10px 16px}
+.setmask .dlg-body .hint{color:#888;font-size:11px}
+</style>

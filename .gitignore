@@ -1,0 +1,25 @@
+# ===== 运行时产物 =====
+logs/
+*.log
+node_modules/
+__pycache__/
+*.pyc
+
+# ===== 临时与缓存 =====
+*.tmp
+_*cache*
+.cache/
+
+# ===== 大二进制（可从发布页重新获取）=====
+tools/**/*.exe
+tools/**/*.dll
+!tools/**/*.ps1
+!tools/**/*.js
+!tools/**/*.py
+!tools/**/*.md
+
+# ===== 系统垃圾 =====
+Thumbs.db
+desktop.ini
+
+data/webview/

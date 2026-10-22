@@ -1,0 +1,56 @@
+{
+  "productId": "675766243401",
+  "title": "测试商品·氛围落地灯",
+  "priceRange": [13.91, 208],
+  "shopCard": { "profileInfo": { "nickname": "凡胜旗舰店", "appid": "wx1234567890abcdef" } },
+  "item": {
+    "title": "测试商品·氛围落地灯",
+    "images": [
+      "https://mmbiz.qpic.cn/mmbiz_png/head1.jpg",
+      "https://mmbiz.qpic.cn/mmbiz_png/head2.jpg"
+    ],
+    "salesWording": "已售 1万+",
+    "videos": [
+      { "playableVideoUrl": "https://finder.video.qq.com/251/20302/stodownload?encfilekey=AAA&token=BBB", "videoH265Url": "https://finder.video.qq.com/251/20302/stodownload?encfilekey=AAA&token=BBB&h265=1" }
+    ]
+  },
+  "headVideoInfo": {
+    "videoUrl": "https://finder.video.qq.com/251/20302/stodownload?encfilekey=CCC",
+    "playableVideoUrl": "https://finder.video.qq.com/251/20302/stodownload?encfilekey=CCC&playable=1",
+    "videoH265Url": "https://finder.video.qq.com/251/20302/stodownload?encfilekey=CCC&h265=1",
+    "duration": 15,
+    "coverUrl": "https://mmbiz.qpic.cn/mmbiz_jpg/cover.jpg"
+  },
+  "detailImgs": [
+    { "url": "https://mmbiz.qpic.cn/mmbiz_jpg/detail1.jpg" },
+    { "url": "https://mmbiz.qpic.cn/mmbiz_jpg/detail2.jpg" }
+  ],
+  "skuBase": {
+    "props": [
+      {
+        "name": "颜色",
+        "values": [
+          { "vid": "37960978369", "name": "T款 50CM黑色" },
+          { "vid": "37960978370", "name": "T款 60CM白色" }
+        ]
+      },
+      {
+        "name": "光色",
+        "values": [
+          { "vid": "50001", "name": "暖光" }
+        ]
+      }
+    ],
+    "skus": [
+      { "skuId": "5918993884218", "propPath": "1627207:37960978369;1627208:50001" },
+      { "skuId": "5918993884219", "propPath": "1627207:37960978370;1627208:50001" },
+      { "skuId": "0", "propPath": "" }
+    ]
+  },
+  "skuCore": {
+    "sku2info": {
+      "5918993884218": { "quantity": 200, "price": { "priceText": "16.8" }, "subPrice": { "priceText": "13.91" } },
+      "5918993884219": { "quantity": 55, "price": { "priceText": "208" }, "subPrice": { "priceText": "188.00" } }
+    }
+  }
+}
