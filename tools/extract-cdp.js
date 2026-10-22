@@ -83,16 +83,22 @@ const EXTRACT_SRC = `
     p.price_value = pm ? Number(pm[1]) : null;
 
     const saleTxt = one(c, '[class*="sale-text"]');
+    const fullPre = txt(c);
+    // .sale-text 常只含"已售"两字，数值在兄弟节点 —— 从整卡文本兜底
+    const saleSrc = (saleTxt && /\\d/.test(saleTxt)) ? saleTxt : fullPre;
     p.sales_text = saleTxt || null;
-    if (saleTxt) {
-      const sm = saleTxt.match(/([\\d.]+)\\s*(万)?/);
-      p.sales_value = sm ? (/万/.test(saleTxt) ? Math.round(parseFloat(sm[1]) * 10000) : parseInt(sm[1].replace(/,/g,''), 10)) : null;
-    } else p.sales_value = null;
+    {
+      const sm = saleSrc.match(/已售\\s?([\\d.]+)\\s*(万)?/) || saleSrc.match(/销量\\s?([\\d.]+)\\s*(万)?/);
+      if (sm) {
+        p.sales_text = ('已售' + sm[1] + (sm[2] || ''));
+        p.sales_value = sm[2] ? Math.round(parseFloat(sm[1]) * 10000) : parseInt(sm[1].replace(/,/g, ''), 10);
+      } else p.sales_value = null;
+    }
 
-    // 店铺名：卡片底部文本里去掉标题/价格/销量后的中文串（常见后缀）
     const full = txt(c);
-    const shopM = full.match(/([\\u4e00-\\u9fa5A-Za-z0-9·]{2,24}(?:店|超市|百货|旗舰店|甄选|专营店|商行|铺子|官方店))/);
-    p.shop_name = shopM ? shopM[1] : null;
+    // 店铺名：从"已售 N"之后取（实测格式：… 已售 508 京选创意灯具省钱超市）
+    const mShop = full.match(/已售\\s?[\\d.]+\\s*万?\\s+([^\\s]{2,24})$/) || full.match(/([\\u4e00-\\u9fa5A-Za-z0-9·]{2,24}(?:店|超市|百货|旗舰店|甄选|专营店|商行|铺子|官方店))/);
+    p.shop_name = mShop ? mShop[1] : null;
 
     // 图片：wx-image 的 src
     const imgs = [...c.querySelectorAll('wx-image,img')].map(i => i.getAttribute('src') || i.src || '');
@@ -111,6 +117,47 @@ const EXTRACT_SRC = `
     if (!p.product_id) {
       const m2 = c.outerHTML.match(/["']?(?:productId|product_id|goodsId|spuId)["']?\\s*[:=]\\s*["']?(\\d{8,20})/);
       if (m2) { p.product_id = m2[1]; p.id_evidence = 'inline:' + m2[0].slice(0,80); }
+    }
+    // 深挖：小程序组件实例的 JS 属性（DOM attribute 里没有，数据在运行时对象上）
+    if (!p.product_id) {
+      const roots = [];
+      for (const k of ['__wxElement','__wxComponent','__wxExparserNode','_exparserNode']) {
+        try { if (c[k]) roots.push([k, c[k]]); } catch(_) {}
+      }
+      // 也试子元素（wx-view / wx-image 上的实例引用）
+      for (const e of [...c.querySelectorAll('*')].slice(0, 12)) {
+        for (const k of ['__wxElement','__wxComponent','__wxExparserNode']) {
+          try { if (e[k]) roots.push([e.tagName + '.' + k, e[k]]); } catch(_) {}
+        }
+      }
+      const seenObj = new WeakSet();
+      const dig = (o, depth, path) => {
+        if (!o || typeof o !== 'object' || depth > 4 || seenObj.has(o)) return null;
+        seenObj.add(o);
+        let keys = [];
+        try { keys = Object.getOwnPropertyNames(o).slice(0, 60); } catch(_) { return null; }
+        for (const k of keys) {
+          let v;
+          try { v = o[k]; } catch(_) { continue; }
+          if (v && typeof v === 'object') {
+            // 先看这个对象自身的浅层键值里有没有 id
+            for (const k2 of ['productId','product_id','goodsId','spuId']) {
+              try {
+                const cand = v[k2];
+                if (cand && String(cand).search(/^\\d{8,20}$/) === 0) return { id: String(cand), path: path + '.' + k + '.' + k2 };
+              } catch(_) {}
+            }
+            const r = dig(v, depth + 1, path + '.' + k);
+            if (r) return r;
+          }
+        }
+        return null;
+      };
+      for (const [name, root] of roots) {
+        const r = dig(root, 0, name);
+        if (r) { p.product_id = r.id; p.id_evidence = 'js:' + r.path; break; }
+      }
+      if (roots.length && !p.product_id) out.diag.id_probe = out.diag.id_probe || ('roots=' + roots.map(x=>x[0]).join(','));
     }
 
     p.product_url = (c.querySelector('a[href]') || {}).href || null;
