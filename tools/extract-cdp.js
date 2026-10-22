@@ -223,6 +223,48 @@ const DUMP_SRC = `
 })()
 `;
 
+// ---------- 数据层探测：小程序把接口数据放在 __wxAppData / __wxConfig 里 ----------
+const PROBE_DATA_SRC = `
+(() => {
+  const safe = (fn) => { try { return fn(); } catch (e) { return 'ERR:' + e.message; } };
+  const out = { keys: {}, samples: {}, idHits: [] };
+
+  for (const name of ['__wxAppData','__wxConfig','__wxAppCode__']) {
+    out.keys[name] = safe(() => Object.keys(window[name] || {}).slice(0, 30));
+  }
+
+  // __wxAppData 通常按页面路径分组：{ "pages/index/index": { data: {...} } }
+  const ad = window.__wxAppData;
+  if (ad) {
+    const paths = safe(() => Object.keys(ad)) || [];
+    for (const path of paths.slice(0, 12)) {
+      const v = safe(() => ad[path]);
+      out.samples[path] = safe(() => JSON.stringify(v && v.data !== undefined ? v.data : v).slice(0, 400));
+    }
+    // 全量扫一遍找 productId
+    const raw = safe(() => JSON.stringify(ad));
+    if (typeof raw === 'string') {
+      const re = /"(?:productId|product_id|goodsId|spuId)"\\s*:\\s*"?([0-9]{8,20})"?/g;
+      let m, n = 0;
+      while ((m = re.exec(raw)) && n < 30) { out.idHits.push(m[1]); n++; }
+      out.ad_len = raw.length;
+    }
+  }
+
+  // 兜底：从页面 XML 数据（WXML 渲染源）里找
+  if (!out.idHits.length) {
+    const raw2 = safe(() => document.documentElement.outerHTML);
+    if (typeof raw2 === 'string') {
+      const re2 = /["']?(?:productId|product_id|goodsId|spuId)["']?\\s*[:=]\\s*["']?([0-9]{8,20})/g;
+      let m2, n2 = 0;
+      while ((m2 = re2.exec(raw2)) && n2 < 30) { out.idHits.push('dom:' + m2[1]); n2++; }
+    }
+  }
+  out.hitCount = out.idHits.length;
+  return out;
+})()
+`;
+
 (async () => {
   if (!(await portOpen('127.0.0.1', PORT))) {
     console.log(JSON.stringify({ ok: false, error: `port ${PORT} 未监听` }));
@@ -278,8 +320,10 @@ const DUMP_SRC = `
     ctx = probe.length ? probe[0].ctx : 1;
   }
 
-  const mode = process.argv.includes('--dump') ? 'dump' : 'extract';
-  const expr = mode === 'dump' ? DUMP_SRC : EXTRACT_SRC;
+  const mode = process.argv.includes('--dump') ? 'dump'
+             : process.argv.includes('--probe-data') ? 'probe-data'
+             : 'extract';
+  const expr = mode === 'dump' ? DUMP_SRC : (mode === 'probe-data' ? PROBE_DATA_SRC : EXTRACT_SRC);
   const t0 = Date.now();
   const val = await evIn(ctx, expr, 30000);
   const ms = Date.now() - t0;
