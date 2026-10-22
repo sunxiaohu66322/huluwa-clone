@@ -79,12 +79,12 @@ function skuCols(skus) {
 
 /** 商品属性：模板形态是「颜色:白,灰|尺码:M,L|材质:棉」 */
 function attrText(r) {
-  const skus = Array.isArray(r.skus) ? r.skus : [];
-  if (!skus.length) return '';
-  // 优先用库里已经算好的规格文本
-  for (const k of ['saleAttrsText', 'attrsText', 'specText']) {
+  // 优先用库里已经算好的规格/属性文本（详情导入写的是 attrText）
+  for (const k of ['attrText', 'saleAttrsText', 'attrsText', 'specText']) {
     if (r[k] && String(r[k]).trim()) return String(r[k]).trim();
   }
+  const skus = Array.isArray(r.skus) ? r.skus : [];
+  if (!skus.length) return '';
   // 退回：从 skus 的规格键名聚合
   const groups = new Map();
   for (const sku of skus) {
@@ -111,7 +111,8 @@ function toRow(r) {
     s(r.productId),           // 1 商品ID
     s(r.title),               // 2 商品名称
     s(r.brand),               // 3 品牌（库里没有就别填）
-    s(r.category || r.cateName), // 4 分类
+    // 4 分类：优先分类名，其次分类ID（详情数据里只有 catId，没有名称）
+    s(r.category || r.cateName || (Array.isArray(r.categoryIds) ? r.categoryIds.join(',') : '')),
     num(r.stock),             // 5 库存
     num(r.price),             // 6 团购价格
     num(r.priceMax),          // 7 单买价格
@@ -157,7 +158,7 @@ const stat = {
   有详情图: rows.filter((r) => arr(r.detailImgs).length).length,
   有视频: rows.filter((r) => arr(r.videos).length).length,
   有SKU: rows.filter((r) => Array.isArray(r.skus) && r.skus.length).length,
-  有分类: rows.filter((r) => r.category || r.cateName).length,
+  有分类: rows.filter((r) => r.category || r.cateName || (Array.isArray(r.categoryIds) && r.categoryIds.length)).length,
   有品牌: rows.filter((r) => r.brand).length,
   有库存: rows.filter((r) => r.stock != null && r.stock !== '').length,
 };
