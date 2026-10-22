@@ -1,0 +1,248 @@
+'use strict';
+/**
+ * tools/extract-cdp.js —— 自研采集器（只走 CDP，不用葫芦娃 HTTP 接口、不用令牌）
+ *
+ * 已验证前提（2026-10-22 实测）：
+ *   62000 是标准 CDP WebSocket；主 frame 是空壳，数据在 5/6 号 execution context；
+ *   62000 桥只转发命令/响应、不转发事件，所以 contextId 需按 id 探测。
+ *
+ * 用法：
+ *   node tools/extract-cdp.js --dump            选内容最多的 context，dump 一个商品卡片 HTML 与属性线索
+ *   node tools/extract-cdp.js --extract          提取商品并输出 JSON + 覆盖率
+ *   node tools/extract-cdp.js --extract --out f.json
+ *   node tools/extract-cdp.js --ctx 6            指定 context
+ */
+
+const fs = require('fs');
+const net = require('net');
+
+function argVal(name, def) {
+  const i = process.argv.indexOf('--' + name);
+  if (i === -1) return def;
+  const v = process.argv[i + 1];
+  return v && !v.startsWith('--') ? v : true;
+}
+
+const PORT = Number(argVal('port', 62000));
+const URL = `ws://127.0.0.1:${PORT}`;
+const WANT_CTX = argVal('ctx', null);
+
+function portOpen(host, port, ms = 1500) {
+  return new Promise((res) => {
+    const s = net.connect({ host, port });
+    const done = (v) => { try { s.destroy(); } catch (_) {} res(v); };
+    s.setTimeout(ms);
+    s.once('connect', () => done(true));
+    s.once('timeout', () => done(false));
+    s.once('error', () => done(false));
+  });
+}
+
+// ---------- 在页面里跑的提取器（字符串形式，避免转义问题） ----------
+const EXTRACT_SRC = `
+(() => {
+  const out = { cards: 0, products: [], diag: {}, coverage: {} };
+  const txt = (e) => ((e && (e.innerText || e.textContent)) || '').replace(/\\s+/g, ' ').trim();
+  const one = (root, sel) => { const e = root.querySelector(sel); return e ? txt(e) : null; };
+
+  // 以 class 前缀定位卡片（实测：searchProductCard--product-item__bd）
+  let cards = [...document.querySelectorAll('[class*="searchProductCard--product-item__bd"]')]
+    .map(bd => bd.parentElement || bd);
+  // 去重（父子同现）
+  cards = cards.filter((e, i, arr) => arr.indexOf(e) === i && !arr.some(o => o !== e && o.contains(e)));
+
+  out.cards = cards.length;
+  out.diag.selector = '[class*="searchProductCard--product-item__bd"]';
+  out.diag.fallbacks = {};
+
+  // 兜底：没有该 class 时用"含 ¥ 的最深元素"反推卡片
+  if (!cards.length) {
+    const all = [...document.querySelectorAll('*')];
+    const withPrice = all.filter(e => { const t = txt(e); return t && /[¥￥]/.test(t) && t.length < 800; });
+    const deepest = withPrice.filter(e => ![...e.children].some(ch => /[¥￥]/.test(txt(ch))));
+    cards = deepest.map(e => { let c = e; for (let i=0;i<8&&c.parentElement;i++){ const t=txt(c.parentElement); if(t.length>900) break; c=c.parentElement; if(/已售|销量/.test(t)&&t.length>=20) break; } return c; });
+    cards = cards.filter((e, i, arr) => arr.indexOf(e) === i);
+    out.diag.fallbacks.used_deepest = true;
+  }
+
+  // 尝试从运行时数据层挖 productId（小程序常见全局）
+  const idSources = [];
+  for (const k of ['__wxAppData','__wxAppCode__','__wxConfig','__wxAppDataChannel']) {
+    try { if (window[k]) idSources.push(k + ':' + Object.keys(window[k]).slice(0,5).join(',')); } catch(_) {}
+  }
+  out.diag.globals = idSources;
+
+  const seen = new Set();
+  for (const c of cards) {
+    const p = {};
+
+    p.title = one(c, '[class*="product-item__title"]') || null;
+    const priceTxt = one(c, '[class*="price-value_std"]') || one(c, '[class*="price"]');
+    const pm = (priceTxt || '').match(/(\\d+(?:\\.\\d+)?)/);
+    p.price_text = priceTxt || null;
+    p.price_value = pm ? Number(pm[1]) : null;
+
+    const saleTxt = one(c, '[class*="sale-text"]');
+    p.sales_text = saleTxt || null;
+    if (saleTxt) {
+      const sm = saleTxt.match(/([\\d.]+)\\s*(万)?/);
+      p.sales_value = sm ? (/万/.test(saleTxt) ? Math.round(parseFloat(sm[1]) * 10000) : parseInt(sm[1].replace(/,/g,''), 10)) : null;
+    } else p.sales_value = null;
+
+    // 店铺名：卡片底部文本里去掉标题/价格/销量后的中文串（常见后缀）
+    const full = txt(c);
+    const shopM = full.match(/([\\u4e00-\\u9fa5A-Za-z0-9·]{2,24}(?:店|超市|百货|旗舰店|甄选|专营店|商行|铺子|官方店))/);
+    p.shop_name = shopM ? shopM[1] : null;
+
+    // 图片：wx-image 的 src
+    const imgs = [...c.querySelectorAll('wx-image,img')].map(i => i.getAttribute('src') || i.src || '');
+    p.image_url = imgs.find(Boolean) || null;
+
+    // productId：属性 / 图片 URL / 内联 JSON
+    p.product_id = null; p.id_evidence = null;
+    for (const e of [c, ...c.querySelectorAll('*')]) {
+      for (const a of (e.attributes || [])) {
+        const v = a.value || '';
+        const m = v.match(/\\b(\\d{12,20})\\b/);
+        if (m) { p.product_id = m[1]; p.id_evidence = e.tagName + '[' + a.name + ']=' + v.slice(0,100); break; }
+      }
+      if (p.product_id) break;
+    }
+    if (!p.product_id) {
+      const m2 = c.outerHTML.match(/["']?(?:productId|product_id|goodsId|spuId)["']?\\s*[:=]\\s*["']?(\\d{8,20})/);
+      if (m2) { p.product_id = m2[1]; p.id_evidence = 'inline:' + m2[0].slice(0,80); }
+    }
+
+    p.product_url = (c.querySelector('a[href]') || {}).href || null;
+    p.appid = (location.href.match(/servicewechat\\.com\\/(wx[0-9a-f]{16})/) || [])[1] || null;
+    p.raw_text = full.slice(0, 200);
+
+    const key = p.product_id || (p.title + '|' + p.price_value);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.products.push(p);
+  }
+
+  out.count = out.products.length;
+  const fields = ['product_id','title','price_value','image_url','product_url','shop_name','sales_value','appid'];
+  for (const f of fields) {
+    const n = out.products.filter(p => p[f] !== null && p[f] !== undefined && p[f] !== '').length;
+    out.coverage[f] = out.count ? Math.round(n / out.count * 1000) / 10 : 0;
+  }
+  return out;
+})()
+`;
+
+const DUMP_SRC = `
+(() => {
+  const txt = (e) => ((e && (e.innerText || e.textContent)) || '').replace(/\\s+/g, ' ').trim();
+  const all = [...document.querySelectorAll('*')];
+  // 放宽：任何含 ¥ 且文本 <800 的元素
+  const withPrice = all.filter(e => { const t = txt(e); return t && /[¥￥]/.test(t) && t.length < 800; });
+  // 取"最深"的（自身子女都不再含 ¥）
+  const deepest = withPrice.filter(e => ![...e.children].some(ch => /[¥￥]/.test(txt(ch))));
+  const bodyLen = document.body ? document.body.innerHTML.length : 0;
+  if (!deepest.length) {
+    return {
+      found: 0, bodyLen,
+      body_head: document.body ? document.body.innerHTML.slice(0, 2500) : '',
+      note: '没有任何元素含 ¥ —— 当前 context 可能不是列表页',
+    };
+  }
+  const c0 = deepest[0];
+  // 往上找一个"像卡片"的祖先（含标题与价格）
+  let card = c0;
+  for (let i = 0; i < 8 && card.parentElement; i++) {
+    const t = txt(card.parentElement);
+    if (t.length > 900) break;
+    card = card.parentElement;
+    if (/已售|销量/.test(t) && t.length >= 20) break;
+  }
+  const attrs = [];
+  for (const e of [card, ...card.querySelectorAll('*')].slice(0, 80)) {
+    for (const a of (e.attributes || [])) {
+      if (a.value && a.value.length < 160) attrs.push(e.tagName + '[' + a.name + '=' + a.value + ']');
+    }
+  }
+  return {
+    found: deepest.length, bodyLen,
+    price_elements: deepest.slice(0, 5).map(e => ({ tag: e.tagName, cls: (e.className||'').toString().slice(0,50), text: txt(e).slice(0,80) })),
+    card_text: txt(card).slice(0, 600),
+    card_html: card.outerHTML.slice(0, 1800),
+    attrs: [...new Set(attrs)].slice(0, 50),
+    imgs: [...card.querySelectorAll('img')].map(i => (i.src || '').slice(0, 160)).slice(0, 4),
+    inner_imgs: [...document.querySelectorAll('img')].map(i => (i.src||'').slice(0,120)).filter(Boolean).slice(0, 5),
+  };
+})()
+`;
+
+(async () => {
+  if (!(await portOpen('127.0.0.1', PORT))) {
+    console.log(JSON.stringify({ ok: false, error: `port ${PORT} 未监听` }));
+    process.exit(1);
+  }
+
+  const WS = globalThis.WebSocket || require('ws');
+  const ws = new WS(URL);
+  let id = 0;
+  const waits = new Map();
+  const send = (method, params = {}, timeout = 20000) => new Promise((resolve) => {
+    const i = ++id;
+    const t = setTimeout(() => { waits.delete(i); resolve({ __timeout: true }); }, timeout);
+    waits.set(i, (m) => { clearTimeout(t); resolve(m); });
+    try { ws.send(JSON.stringify({ id: i, method, params })); }
+    catch (e) { clearTimeout(t); waits.delete(i); resolve({ __send_error: String(e) }); }
+  });
+  const onMsg = (raw) => {
+    let m; try { m = JSON.parse(typeof raw === 'string' ? raw : (raw.data || raw)); } catch (_) { return; }
+    if (m.id && waits.has(m.id)) { const f = waits.get(m.id); waits.delete(m.id); f(m); }
+  };
+  const open = await new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), 5000);
+    if (ws.addEventListener) {
+      ws.addEventListener('open', () => { clearTimeout(t); resolve(true); });
+      ws.addEventListener('error', () => { clearTimeout(t); resolve(false); });
+      ws.addEventListener('message', (e) => onMsg(e.data));
+    } else {
+      ws.on('open', () => { clearTimeout(t); resolve(true); });
+      ws.on('error', () => { clearTimeout(t); resolve(false); });
+      ws.on('message', onMsg);
+    }
+  });
+  if (!open) { console.log(JSON.stringify({ ok: false, error: 'ws 失败' })); process.exit(2); }
+
+  const evIn = async (ctx, expr, timeout = 20000) => {
+    const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, contextId: ctx }, timeout);
+    if (r.__timeout) return { __timeout: true };
+    if (r.exceptionDetails) return { __exception: r.exceptionDetails.text || 'exception' };
+    const res = r.result && r.result.result;
+    return res ? res.value : null;
+  };
+
+  // 选 context：指定 > 文本最多的
+  let ctx = WANT_CTX && WANT_CTX !== true ? Number(WANT_CTX) : null;
+  const probe = [];
+  if (!ctx) {
+    for (let i = 1; i <= 12; i++) {
+      const len = await evIn(i, 'typeof document!=="undefined"&&document.body?document.body.innerText.length:-1', 5000);
+      if (typeof len === 'number' && len >= 0) probe.push({ ctx: i, len });
+    }
+    probe.sort((a, b) => b.len - a.len);
+    ctx = probe.length ? probe[0].ctx : 1;
+  }
+
+  const mode = process.argv.includes('--dump') ? 'dump' : 'extract';
+  const expr = mode === 'dump' ? DUMP_SRC : EXTRACT_SRC;
+  const t0 = Date.now();
+  const val = await evIn(ctx, expr, 30000);
+  const ms = Date.now() - t0;
+
+  const out = { ok: true, port: PORT, ctx, mode, ms, probe, result: val };
+  const outFile = argVal('out', null);
+  if (outFile && outFile !== true && val && val.products) {
+    fs.writeFileSync(outFile, JSON.stringify(val.products, null, 2), 'utf8');
+    out.written = outFile;
+  }
+  console.log(JSON.stringify(out, null, 2));
+  try { ws.close(); } catch (_) {}
+})();
