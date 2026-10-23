@@ -105,6 +105,38 @@ function digProducts(payload) {
 }
 
 /** 规范化 + 落库 */
+/**
+ * 采到即下：入库后立刻把图片和视频落盘。
+ *
+ * 为什么必须当场下（实测三次）：微信视频链接带 wdis_t 签名，约 12 小时过期，
+ * 过期后 HEAD 返回 400，文件永久拿不到。库里 19 个历史视频地址已全部过期。
+ * 所以不能在"以后批量补"，只能在拿到链接的这一刻就下。
+ *
+ * 不 await：下载失败不能影响采集主流程。
+ */
+const _vd = require('./lib/video-download');
+const _dlPending = new Set();
+function kickDownload(rec) {
+  try {
+    if (!rec || !rec.productId) return;
+    const id = String(rec.productId);
+    if (_dlPending.has(id)) return;          // 同一商品并发入库时只下一次
+    _dlPending.add(id);
+    setImmediate(async () => {
+      try {
+        const r = await _vd.downloadForProduct(rec);
+        if (r.failed && r.failed.length) {
+          console.log(`  [dl] ${r.productId} 图片${r.images} 视频${r.videos} 失败${r.failed.length}`);
+        }
+      } catch (e) {
+        console.log(`  [dl] ${id} 下载异常: ${String(e.message || e).slice(0, 60)}`);
+      } finally {
+        _dlPending.delete(id);
+      }
+    });
+  } catch (_) { /* 下载永远不许影响采集 */ }
+}
+
 function ingest(rawList, source) {
   const saved = [];
   for (const raw of rawList) {
@@ -138,6 +170,7 @@ function ingest(rawList, source) {
       collectedAt: new Date().toISOString(),
     };
     const r = store.upsertProduct(rec);
+    kickDownload(rec);
     saved.push({ productId: rec.productId, title: rec.title, action: r.action, videos: videos.length });
   }
   return saved;
@@ -183,6 +216,7 @@ function ingestFromCdp(products, source) {
     };
     try {
       const r = store.upsertProduct(rec);
+      kickDownload(rec);
       saved.push({ productId, title: title.slice(0, 40), action: r && r.action, synthetic: rec.idSynthetic });
     } catch (e) {
       console.log('  [cdp] 入库失败 ' + title.slice(0, 24) + ': ' + e.message);
@@ -381,6 +415,7 @@ function ingestFromEngineSummary(j, txtPath) {
     collectedAt: new Date().toISOString(),
   };
   const r = store.upsertProduct(rec);
+  kickDownload(rec);
   return [{ productId: rec.productId, title: rec.title, action: r.action, videos: videos.length }];
 }
 

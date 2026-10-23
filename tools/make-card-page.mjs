@@ -63,6 +63,7 @@ for (const line of fs.readFileSync(LIB, 'utf8').split(/\r?\n/)) {
     attr: o.attrText || '',
     desc: o.desc || '',
     main, detail, skuImgs, video,
+    vids: (o.videos || []).filter(Boolean),
     skus: (o.skus || []).map((s) => ({ id: s.skuId || '', n: s.name || '', p: s.price, o: s.originPrice })),
   });
 }
@@ -131,6 +132,8 @@ input[type=search]:focus{border-color:#c7c7d0}
 .detail .imgs img{width:400px;max-width:100%;border-radius:8px;border:1px solid var(--line);background:#fafafa}
 .miss{color:var(--miss);font-size:12px;padding:10px;border:1px dashed #f3c6c6;border-radius:8px;background:#fff8f8}
 video{width:400px;max-width:100%;border-radius:10px;background:#000;margin-top:10px}
+.vurl{font:11px/1.5 ui-monospace,Consolas,monospace;color:#7a8794;word-break:break-all;background:#0f1418;padding:8px;border-radius:6px;margin-top:6px;max-width:400px}
+.tag.y{background:#3a2f14;color:#e8c469;border:1px solid #6b5620}
 .empty{padding:40px;text-align:center;color:var(--sub)}
 </style></head><body>
 <header>
@@ -157,7 +160,8 @@ function badges(p){
   b.push(p.main.length? \`<span class="tag g">主图\${p.main.length}</span>\` : '<span class="tag r">无主图</span>');
   if(p.detail.length) b.push(\`<span class="tag g">详情\${p.detail.length}</span>\`);
   if(p.skus.length) b.push(\`<span class="tag g">SKU\${p.skus.length}</span>\`);
-  if(p.video.length) b.push('<span class="tag g">视频</span>');
+  if(p.video.length) b.push(\`<span class="tag g">视频\${p.video.length}</span>\`);
+  else if((p.vids||[]).length) b.push(\`<span class="tag y">视频\${p.vids.length}(地址已过期)</span>\`);
   else b.push('<span class="tag n">无视频</span>');
   return b.join('');
 }
@@ -183,7 +187,13 @@ function panelHtml(p){
   const det = p.detail.length
     ? \`<div class="imgs">\${p.detail.map(u=>\`<img src="\${u}" loading="lazy" onerror="this.style.opacity=.15">\`).join('')}</div>\`
     : '<div class="miss">这个商品没有下到详情图</div>';
-  const vid = p.video.length ? \`<video controls preload="none" src="\${p.video[0]}"></video>\` : '';
+  // 视频三态：本地有文件 → 播放器；只有地址 → 说明签名已过期 + 显示原址；都没有 → 空
+  const _vids = p.vids || [];
+  const vid = p.video.length
+    ? \`<video controls preload="none" src="\${p.video[0]}"></video>\` + (p.video.length > 1 ? \`<div class="miss">本地另有 \${p.video.length - 1} 个视频文件</div>\` : '')
+    : (_vids.length
+        ? \`<div class="miss">采到 \${_vids.length} 个视频地址，但微信签名已过期（约 12 小时失效），文件没下到</div><div class="vurl">\${esc(_vids[0])}</div>\`
+        : '');
 
   return \`<div class="top">
     <div class="gal">

@@ -32,6 +32,33 @@ const HEAD = [
 const MULTI_SEP = ',';   // 轮播图/详情图/视频/属性 用逗号；SKU 系列用 |（与模板一致）
 const SKU_SEP = '|';
 
+/**
+ * 把微信 CDN 地址变成「字符串以 .jpg/.mp4 结尾」的形式。
+ *
+ * 为什么必须这么做（实测，2026-10-23）：
+ *   微信图片地址是 https://wst.wxapp.tc.qq.com/.../reserved/<32位ID>
+ *   它本身返回 200 image/jpeg（390KB 真图），但**路径没有扩展名**。
+ *   上微/抖店这类系统靠后缀识别文件类型，没有 .jpg 就判成"读不了"。
+ *
+ * 加后缀的实测结果：
+ *   路径上加 .jpg（.../reserved/xxx.jpg）→ 400，签名被破坏
+ *   末尾加 ?.jpg 或 &.jpg（当 query 用）→ 200，拿得到图，且字符串以 .jpg 结尾
+ *
+ * 所以：没有 ? 用 ?.jpg，已有 ? 用 &.jpg。
+ */
+function toPublicUrl(u, ext) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) return s;
+  const e = ext || 'jpg';
+  // 已经以 .jpg/.jpeg/.png/.mp4 结尾的不再重复加
+  if (new RegExp('\\.' + e + '$', 'i').test(s)) return s;
+  return s.includes('?') ? `${s}&.${e}` : `${s}?.${e}`;
+}
+
+const imgUrl = (u) => toPublicUrl(u, 'jpg');
+const vidUrl = (u) => toPublicUrl(u, 'mp4');
+
 // --trim：把超长字段压到常见电商后台能吃的长度（默认关）
 // 上微这类后台常见限制：单字段 5000~10000 字符、单次导入几百条。
 // 判定依据不是猜的：标准模板里各列最长只有几百字节，我们导出的 SKU名称 11KB、SKU预览图 11KB。
@@ -85,7 +112,7 @@ function skuCols(skus) {
     stock: pick(['stock', '库存', 'quantity']).map(num).join(SKU_SEP),
     gp: pick(['price', 'groupPrice', '团购价']).map(num).join(SKU_SEP),
     sp: pick(['originPrice', 'marketPrice', '单买价', 'priceMax']).map(num).join(SKU_SEP),
-    img: pick(['image', 'img', 'previewImg', 'thumb']).join(SKU_SEP),
+    img: pick(['image', 'img', 'previewImg', 'thumb']).map(imgUrl).join(SKU_SEP),
   };
 }
 
@@ -128,11 +155,11 @@ function toRow(r) {
     num(r.stock),             // 5 库存
     num(r.price),             // 6 团购价格
     num(r.priceMax),          // 7 单买价格
-    imgs[0] || '',            // 8 商品主图
-    imgs.join(MULTI_SEP),     // 9 商品轮播图
-    det.join(MULTI_SEP),      // 10 商品详情图
+    imgUrl(imgs[0] || ''),    // 8 商品主图
+    imgs.map(imgUrl).join(MULTI_SEP),     // 9 商品轮播图
+    det.map(imgUrl).join(MULTI_SEP),      // 10 商品详情图
     s(r.desc || r.description), // 11 商品描述
-    vids.join(MULTI_SEP),     // 12 商品视频
+    vids.map(vidUrl).join(MULTI_SEP),     // 12 商品视频
     attrText(r),              // 13 商品属性
     sk.id, sk.name, sk.stock, sk.gp, sk.sp, sk.img, // 14-19
   ];
