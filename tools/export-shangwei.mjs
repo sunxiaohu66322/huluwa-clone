@@ -32,6 +32,18 @@ const HEAD = [
 const MULTI_SEP = ',';   // 轮播图/详情图/视频/属性 用逗号；SKU 系列用 |（与模板一致）
 const SKU_SEP = '|';
 
+// --trim：把超长字段压到常见电商后台能吃的长度（默认关）
+// 上微这类后台常见限制：单字段 5000~10000 字符、单次导入几百条。
+// 判定依据不是猜的：标准模板里各列最长只有几百字节，我们导出的 SKU名称 11KB、SKU预览图 11KB。
+const TRIM = process.argv.includes('--trim');
+const LIMIT = (() => {
+  const i = process.argv.indexOf('--limit');
+  if (i < 0) return 0;
+  const n = Number(process.argv[i + 1]);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+})();
+const TRIM_CAP = { img: 12, skuName: 2000, skuImg: 8 };  // 图片最多 12 张、SKU名称最多 2000 字、SKU预览图最多 8 张
+
 function arg(name, def = null) {
   const i = process.argv.indexOf('--' + name);
   if (i < 0) return def;
@@ -107,7 +119,7 @@ function toRow(r) {
   const det = arr(r.detailImgs);
   const vids = arr(r.videos);
   const sk = skuCols(r.skus);
-  return [
+  let row = [
     s(r.productId),           // 1 商品ID
     s(r.title),               // 2 商品名称
     s(r.brand),               // 3 品牌（库里没有就别填）
@@ -124,6 +136,20 @@ function toRow(r) {
     attrText(r),              // 13 商品属性
     sk.id, sk.name, sk.stock, sk.gp, sk.sp, sk.img, // 14-19
   ];
+  if (TRIM) {
+    // 图片列：只留前 N 张，避免单字段过大
+    const capList = (v, n) => {
+      const parts = String(v || '').split(MULTI_SEP).filter(Boolean);
+      return parts.length > n ? parts.slice(0, n).join(MULTI_SEP) : v;
+    };
+    row[8] = capList(row[8], TRIM_CAP.img);
+    row[9] = capList(row[9], TRIM_CAP.img);
+    row[15] = capList(row[15], TRIM_CAP.img);
+    row[18] = capList(row[18], TRIM_CAP.skuImg);
+    // SKU名称按字符截断
+    if (String(row[14]).length > TRIM_CAP.skuName) row[14] = String(row[14]).slice(0, TRIM_CAP.skuName);
+  }
+  return row;
 }
 
 function needQuote(v) {
@@ -151,6 +177,12 @@ if (idsArg && typeof idsArg === 'string') {
   const want = new Set(idsArg.split(/[,，\s]+/).filter(Boolean));
   rows = all.filter((r) => want.has(String(r.productId)));
 }
+// --full-only：只导有完整数据的那些（详情图 + SKU 都在）—— 必须在 --limit 之前过滤
+if (process.argv.includes('--full-only')) {
+  rows = rows.filter((r) => arr(r.detailImgs).length && Array.isArray(r.skus) && r.skus.length);
+}
+// --limit：只导前 N 条（排查「是不是条数太多后台不收」用）
+if (LIMIT && rows.length > LIMIT) rows = rows.slice(0, LIMIT);
 
 // 字段覆盖率报告（每次运行都打，让人一眼看出这批量能不能用上微模板）
 const stat = {
@@ -172,9 +204,10 @@ if (process.argv.includes('--report')) {
 
 const outArg = arg('out');
 const stamp = new Date().toISOString().replace(/[-:T]/g, '').replace(/\./g, '').slice(0, 14);
+const suffix = (TRIM ? '_trim' : '') + (LIMIT ? `_${LIMIT}条` : '');
 const outPath = typeof outArg === 'string'
   ? outArg
-  : path.join(OUT_DIR, `上微模板_${stamp}.csv`);
+  : path.join(OUT_DIR, `上微模板_${stamp}${suffix}.csv`);
 
 const n = writeCsv(rows, outPath);
 console.log(`\n已写出 ${n} 行 × 19 列 → ${outPath}`);
